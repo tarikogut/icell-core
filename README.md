@@ -1,0 +1,25 @@
+# iCell Core Lab
+
+Independent, from-zero Rust research workspace for a future 4G EPC / 5G SA / 6G research core.
+This is not a fork of another mobile core; no implementation was imported. Licensed under [Apache-2.0](LICENSE). This is an early research implementation; no deployed network service is configured.
+
+## Milestone 0 — verified scope
+
+One dependency-free 5GS plain NAS header codec. It handles the three-octet 5GMM and four-octet 5GSM headers, preserves an opaque payload, rejects short or unknown headers, and refuses security-protected 5GMM messages. It is not a complete NAS parser, authentication implementation, AMF, SMF, registered UE or end-to-end core. Message-type/body semantics are not validated. Strict spare-bit rejection is a local lab policy, not a conformance claim.
+
+Run locally with an installed Rust toolchain:
+
+    cargo test --workspace --offline
+    cargo run --offline -p icell-nas-header -- '7e0041'
+    cargo run --offline -p icell-nas-header -- '2e0109c1'
+
+These are synthetic header-only vectors, not complete protocol messages. The CLI prints header metadata and remaining byte length only. No RF, real SIM credentials, live subscriber traffic, network listeners, or external APIs are used.
+
+## Planned architecture
+
+See [architecture and acceptance gates](docs/architecture.md). The source of truth is public 3GPP specifications; implementation and tests must remain original and traceable. Track independent interoperability separately from own simulator tests. No claims of 6G compliance until applicable standards are frozen and verification exists.
+
+## Standards references
+
+- [3GPP TS 24.007 v16.3.0](https://www.etsi.org/deliver/etsi_ts/124000_124099/124007/16.03.00_60/ts_124007v160300p.pdf), clause 11.2, extended discriminator and plain NAS headers.
+- [3GPP TS 24.501 v18.11.1](https://www.etsi.org/deliver/etsi_ts/124500_124599/124501/18.11.01_60/ts_124501v181101p.pdf), clauses 8 and 9 (5GMM/5GSM messages and header fields).

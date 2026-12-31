@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/nas-header"]
+resolver = "2"

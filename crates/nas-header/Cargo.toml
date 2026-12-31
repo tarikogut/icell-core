@@ -1,0 +1,9 @@
+[package]
+name = "icell-nas-header"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+description = "Original lab-only 5GS plain NAS header codec"
+
+[dependencies]
