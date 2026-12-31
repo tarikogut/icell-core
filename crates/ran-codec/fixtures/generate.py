@@ -95,3 +95,16 @@ downlink=[
 for name,p,ies in [("initial-ue",15,initial),("uplink-nas",46,uplink),("downlink-nas",4,downlink)]:
     (here/(name+".hex")).write_text(nas_pdu(p,ies).hex()+"\n")
     for i in ies: (here/(name+"-ie-"+str(i["id"])+".hex")).write_text(i["value"].hex()+"\n")
+
+# Dynamic NG Setup Response cross-check: three-digit MNC, non-trivial fields.
+dynamic_plmn=bytes.fromhex("130062")  # MCC 310, MNC 260
+dynamic_slices=[{"slice":{"sst":b"\xa5"}}]
+dynamic_resp=[
+    ie(1,"reject","Name","AMF(310-260): Lab"),
+    ie(96,"reject","Guamis",[{"guami":{"plmn":dynamic_plmn,"region":(b"\xa5",8),"set":(bytes.fromhex("aac0"),10),"pointer":(b"\xac",6)}}]),
+    ie(86,"ignore","Capacity",128),
+    ie(80,"reject","PlmnSupport",[{"plmn":dynamic_plmn,"slices":dynamic_slices}]),
+]
+(here/"dynamic-ng-response.hex").write_text(pdu("successful",21,dynamic_resp).hex()+"\n")
+for i in dynamic_resp:
+    (here / f"dynamic-ng-ie-{i['id']}.hex").write_text(i["value"].hex()+"\n")

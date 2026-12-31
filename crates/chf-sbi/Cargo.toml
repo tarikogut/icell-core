@@ -6,6 +6,7 @@ license = "Apache-2.0"
 description = "Loopback Nchf ConvergedCharging laboratory API subset"
 
 [dependencies]
+icell-config = { path = "../config" }
 icell-charging = { path = "../charging" }
 icell-charging-pg = { path = "../charging-pg" }
 tokio-postgres = "0.7"

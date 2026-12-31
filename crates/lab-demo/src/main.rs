@@ -6,7 +6,7 @@ use icell_aka::{autn, derive_5g, milenage};
 use icell_amf_nas::Controller;
 use icell_auth::{AuthService, Subscriber};
 use icell_gtpu::{Extension, Kind, Packet, PDU_SESSION_CONTAINER};
-use icell_identity::{Guti, Plmn, Suci};
+use icell_identity::{Guti, Suci};
 use icell_mme_state::{Action as MmeAction, AttachLab, Event, Phase};
 use icell_nas_accept::RegistrationAccept;
 use icell_nas_auth::{
@@ -40,15 +40,19 @@ fn ip(src: Ipv4Addr, dst: Ipv4Addr) -> Vec<u8> {
     b
 }
 
-fn run() -> Result<(), String> {
+fn run(c: &icell_config::Config) -> Result<(), String> {
     macro_rules! step {
         ($e:expr) => {
             $e.map_err(|e| format!("{e:?}"))?
         };
     }
-    let plmn = step!(Plmn::new("999", "70"));
+    let plmn = step!(c.network.plmn());
+    println!(
+        "Lab PLMN {}-{}, TAC {}, SST {}, DNN {}",
+        c.network.mcc, c.network.mnc, c.network.tac, c.network.sst, c.subscriber.dnn
+    );
     let snn = plmn.serving_network_name();
-    let suci = step!(Suci::new_null(plmn.clone(), "0", "1234567890"));
+    let suci = step!(Suci::new_null(plmn.clone(), "0", &c.subscriber.msin));
     let supi = step!(suci.resolve_null());
     let (key, opc, sqn) = ([0x11; 16], [0x22; 16], [0, 0, 0, 0, 0, 1]);
     let mut auth = AuthService::new(1, 1, true);
@@ -70,20 +74,20 @@ fn run() -> Result<(), String> {
     ))
     .encode();
     let challenge = step!(amf.begin(&mut auth, &req, &snn));
-    let Message::AuthenticationRequest(c) = step!(nas::decode(&challenge)) else {
+    let Message::AuthenticationRequest(challenge) = step!(nas::decode(&challenge)) else {
         return Err("expected authentication request".into());
     };
-    let m = milenage(&key, &opc, &c.rand, &sqn, &[0x80, 0]);
-    if autn(&sqn, &[0x80, 0], &m) != c.autn {
+    let m = milenage(&key, &opc, &challenge.rand, &sqn, &[0x80, 0]);
+    if autn(&sqn, &[0x80, 0], &m) != challenge.autn {
         return Err("AUTN failed".into());
     }
-    let k = step!(derive_5g(&m, &c.rand, &sqn, &snn));
+    let k = step!(derive_5g(&m, &challenge.rand, &sqn, &snn));
     let res = step!(nas::encode(&Message::AuthenticationResponse(
         AuthenticationResponse {
             res_star: k.xres_star
         }
     )));
-    let kamf = step!(derive_kamf(&k.kseaf, supi.imsi(), c.abba));
+    let kamf = step!(derive_kamf(&k.kseaf, supi.imsi(), challenge.abba));
     let mut ue = NasSecurity::new_initial(
         step!(derive_nas_keys(&kamf, 2, 2)),
         Access::ThreeGpp,
@@ -96,10 +100,19 @@ fn run() -> Result<(), String> {
     )));
     let sm_complete = step!(ue.protect_security_mode_complete(&complete));
     let accept = step!(RegistrationAccept::new(
-        step!(Guti::new(plmn.clone(), 1, 1, 1, 0x01020304)),
+        step!(Guti::new(
+            plmn.clone(),
+            c.network.amf_region_id,
+            c.network.amf_set_id,
+            c.network.amf_pointer,
+            0x01020304
+        )),
         plmn,
-        [0, 0, 1],
-        icell_nas_accept::Slice { sst: 1, sd: None },
+        c.network.tac_bytes(),
+        icell_nas_accept::Slice {
+            sst: c.network.sst,
+            sd: None
+        },
         1
     ));
     let reg = step!(amf.security_mode_complete(&sm_complete, &accept));
@@ -117,10 +130,13 @@ fn run() -> Result<(), String> {
     println!(
         "5G: synthetic UE completed 5G-AKA, AES NAS security and protected Registration Complete"
     );
-    let slice = Slice { sst: 1, sd: None };
+    let slice = Slice {
+        sst: c.network.sst,
+        sd: None,
+    };
     let authorization = Authorization::from_trusted_policy(
         supi.clone(),
-        step!(DnnPolicy::new("internet", slice, 9)),
+        step!(DnnPolicy::new(&c.subscriber.dnn, slice, 9)),
     );
     let mut prepaid = icell_charging::Engine::new(1, 8);
     let charging_id = format!("imsi-{}", supi.imsi());
@@ -128,7 +144,11 @@ fn run() -> Result<(), String> {
     step!(prepaid.tariff(10, icell_charging::Unit::Octets, 1));
     step!(prepaid.tariff(20, icell_charging::Unit::Seconds, 2));
     step!(prepaid.tariff(30, icell_charging::Unit::Events, 3));
-    let mut manager = step!(Manager::new(Ipv4Addr::new(10, 45, 0, 0), 24, 4));
+    let mut manager = step!(Manager::new(
+        c.subscriber.ue_pool,
+        c.subscriber.ue_prefix,
+        4
+    ));
     let sm = step!(SessionMessage {
         session_id: 1,
         transaction_id: 1,
@@ -143,8 +163,15 @@ fn run() -> Result<(), String> {
         direction: Direction::Uplink,
         psi: 1,
         initial_request: true,
-        dnn: Some("ims".into()),
-        slice: Some(icell_nas_transport::Slice { sst: 1, sd: None }),
+        dnn: Some(if c.subscriber.dnn == "ims" {
+            "unauthorized".into()
+        } else {
+            "ims".into()
+        }),
+        slice: Some(icell_nas_transport::Slice {
+            sst: c.network.sst,
+            sd: None
+        }),
         sm: &sm
     }
     .encode());
@@ -167,8 +194,11 @@ fn run() -> Result<(), String> {
         direction: Direction::Uplink,
         psi: 1,
         initial_request: true,
-        dnn: Some("internet".into()),
-        slice: Some(icell_nas_transport::Slice { sst: 1, sd: None }),
+        dnn: Some(c.subscriber.dnn.clone()),
+        slice: Some(icell_nas_transport::Slice {
+            sst: c.network.sst,
+            sd: None
+        }),
         sm: &sm
     }
     .encode());
@@ -228,7 +258,7 @@ fn run() -> Result<(), String> {
         }
     };
     let ran = RanPeer {
-        ip: Ipv4Addr::new(192, 0, 2, 1),
+        ip: c.ran.user_plane_peer,
         teid: 42,
     };
     let down = match icell_smf_lab::confirm(
@@ -349,12 +379,16 @@ fn run() -> Result<(), String> {
     let network_kasme = step!(sec::derive_kasme(
         &network.ck,
         &network.ik,
-        "999",
-        "70",
+        &c.network.mcc,
+        &c.network.mnc,
         &concealed
     ));
     let ue_kasme = step!(sec::derive_kasme(
-        &ue_m.ck, &ue_m.ik, "999", "70", &concealed
+        &ue_m.ck,
+        &ue_m.ik,
+        &c.network.mcc,
+        &c.network.mnc,
+        &concealed
     ));
     let mut mme_sec = sec::EpsSecurity::new_initial(
         step!(sec::derive_nas_keys(&network_kasme, 2, 2)),
@@ -440,7 +474,10 @@ fn run() -> Result<(), String> {
 }
 
 fn main() -> std::process::ExitCode {
-    match run() {
+    match icell_config::Config::from_cli()
+        .map_err(|e| e.to_string())
+        .and_then(|c| run(&c))
+    {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("lab failed: {e}");
@@ -453,6 +490,11 @@ fn main() -> std::process::ExitCode {
 mod tests {
     #[test]
     fn integrated_synthetic_registration_session_and_data() {
-        super::run().unwrap();
+        super::run(&icell_config::Config::example().unwrap()).unwrap();
+        super::run(
+            &icell_config::Config::parse(include_bytes!("../../../config/lab-001-001.json"))
+                .unwrap(),
+        )
+        .unwrap();
     }
 }

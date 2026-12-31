@@ -3,6 +3,7 @@ FROM rust:1.95.0-bookworm AS source
 WORKDIR /source
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+COPY config ./config
 
 FROM source AS tests
 RUN cargo test --workspace --locked --jobs 1

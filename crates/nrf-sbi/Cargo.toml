@@ -6,6 +6,7 @@ license = "Apache-2.0"
 description = "Loopback-only HTTP/2 NRF laboratory API subset"
 
 [dependencies]
+icell-config = { path = "../config" }
 icell-nrf = { path = "../nrf" }
 hyper = { version = "1", features = ["server", "client", "http2"] }
 hyper-util = { version = "0.1", features = ["tokio"] }

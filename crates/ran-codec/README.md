@@ -49,3 +49,9 @@ The server deliberately closed the association three seconds later and both proc
 Three additional independent asn1tools APER fixtures generated from the selected standard root shapes are checked byte-for-byte in both directions. Five added Rust tests cover independent initial/uplink/downlink vectors, canonical UE ID bounds, malformed frame rejection and IE validation. Combined native crate test result: 10 passed.
 
 This is a wire-codec milestone only. No UE ID allocation, context association binding, NAS authentication, security, registration procedure, or live UE registration is implied. These require separate AMF integration, authenticated state transitions and independent end-to-end tests. An unsupported optional reject-criticality field is rejected rather than silently accepted.
+
+## Configurable NG Setup Response
+
+The public `ng::encode_ng_setup_response(&NgSetupResponseConfig)` now builds the actual restricted APER response dynamically: explicit PLMN identity, AMF name, region, set, pointer, relative capacity and one SST. It validates PrintableString length/alphabet, the PLMN digit encoding, 10-bit AMF set and 6-bit pointer. There is no silent fallback to fixture data. `ng::encode_plmn_digits(mcc, mnc)` converts three-digit MCC and two/three-digit MNC strings while retaining leading zeros and MNC width; syntactic validity does not establish a right to transmit on a real PLMN. The original standalone lab peer demonstration remains a fixed synthetic fixture example.
+
+Three independent response vectors match byte-for-byte: 001-01, 999-70 and 310-260 (different name, region/set/pointer, capacity, SST), with negative configuration cases rejected. Combined native crate tests: 13 passed. The response is still a one-GUAMI, one-PLMN, one-SST root subset; SD, multiple entries and extensions are explicitly outside its scope.

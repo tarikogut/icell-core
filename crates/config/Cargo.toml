@@ -1,0 +1,11 @@
+[package]
+name = "icell-config"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+[dependencies]
+icell-identity = { path = "../identity" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio-postgres = "0.7.19"

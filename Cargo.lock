@@ -230,7 +230,10 @@ version = "0.1.0"
 dependencies = [
  "diameter",
  "icell-charging",
+ "icell-charging-pg",
+ "icell-config",
  "tokio",
+ "tokio-postgres",
 ]
 
 [[package]]
@@ -595,10 +598,21 @@ dependencies = [
  "hyper-util",
  "icell-charging",
  "icell-charging-pg",
+ "icell-config",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tokio",
+ "tokio-postgres",
+]
+
+[[package]]
+name = "icell-config"
+version = "0.1.0"
+dependencies = [
+ "icell-identity",
+ "serde",
+ "serde_json",
  "tokio-postgres",
 ]
 
@@ -631,6 +645,7 @@ version = "0.1.0"
 dependencies = [
  "diameter",
  "icell-aka",
+ "icell-config",
  "icell-eps-security",
  "icell-hss-pg",
  "tokio",
@@ -662,6 +677,7 @@ dependencies = [
  "icell-amf-nas",
  "icell-auth",
  "icell-charging",
+ "icell-config",
  "icell-eps-auth-nas",
  "icell-eps-security",
  "icell-gtpu",
@@ -755,6 +771,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "icell-config",
  "icell-nrf",
  "serde",
  "serde_json",
@@ -1095,6 +1112,7 @@ checksum = "dc33ff2d4973d518d823d61aa239014831e521c75da58e3df4840d3f47749d09"
 name = "ran-codec"
 version = "0.1.0"
 dependencies = [
+ "icell-config",
  "ran-transport",
  "rasn",
 ]

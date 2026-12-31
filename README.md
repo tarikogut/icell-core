@@ -22,6 +22,10 @@ Independent, from-zero Rust research workspace for a future 4G EPC / 5G SA / 6G 
 
 The independent peer proof is specifically **NG Setup** (SCTP establishment, response, successful gNB setup). In-process 5G registration and IPv4 user-plane tests are a different verification layer. Do not confuse these with an independent UE connecting, creating a PDU session or making a call.
 
+## Shared MCC/MNC and IP/port configuration
+
+All implemented lab service binaries and the synthetic demo accept a single JSON file via `--config` or `ICELL_CONFIG`. MCC/MNC strings preserve leading zeros; configured TAC, SST, GUAMI, gNB ID, DNN, UE subnet and actual loopback listeners are validated. See [configuration and service commands](config/README.md) and the [alternate 001-001 profile](config/lab-001-001.json). The `planned` endpoint map does not start or imply unsupported NFs. HSS/CHF subscriber service mode stays restricted to synthetic MCC 001/999.
+
 ## Run on a developer machine
 
 With Rust 1.95 or a compatible stable toolchain:

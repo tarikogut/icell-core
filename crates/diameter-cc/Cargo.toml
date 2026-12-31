@@ -6,6 +6,9 @@ license = "Apache-2.0"
 description = "Offline Diameter Credit-Control wire subset"
 
 [dependencies]
+icell-config = { path = "../config" }
+icell-charging-pg = { path = "../charging-pg" }
+tokio-postgres = "0.7.19"
 diameter = { path = "../diameter" }
 icell-charging = { path = "../charging" }
 tokio = { version = "1", features = ["net", "io-util", "time", "rt", "macros"] }

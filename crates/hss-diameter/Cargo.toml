@@ -6,6 +6,8 @@ license = "Apache-2.0"
 publish = false
 
 [dependencies]
+icell-config = { path = "../config" }
+tokio-postgres = "0.7.19"
 diameter = { path = "../diameter" }
 icell-hss-pg = { path = "../hss-pg" }
 zeroize = "1.8"

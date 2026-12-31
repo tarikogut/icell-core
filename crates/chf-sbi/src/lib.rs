@@ -154,8 +154,46 @@ fn valid_uuid(s: &str) -> bool {
         && s != "00000000-0000-0000-0000-000000000000"
 }
 fn synthetic_subscriber(s: &str) -> bool {
-    s.strip_prefix("imsi-00101")
-        .is_some_and(|x| x.len() == 10 && x.bytes().all(|b| b.is_ascii_digit()))
+    s.strip_prefix("imsi-").is_some_and(|digits| {
+        digits.len() == 15
+            && digits.bytes().all(|b| b.is_ascii_digit())
+            && (digits.starts_with("001") || digits.starts_with("999"))
+    })
+}
+
+#[derive(Debug, Clone)]
+struct LabPlmn {
+    prefix: String,
+}
+impl LabPlmn {
+    fn new(mcc: &str, mnc: &str) -> Result<Self, Error> {
+        if !["001", "999"].contains(&mcc)
+            || ![2, 3].contains(&mnc.len())
+            || !mnc.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Err(Error::InvalidRequest);
+        }
+        Ok(Self {
+            prefix: format!("imsi-{mcc}{mnc}"),
+        })
+    }
+    fn permits(&self, subscriber: &str) -> bool {
+        synthetic_subscriber(subscriber) && subscriber.starts_with(&self.prefix)
+    }
+}
+
+/// Construct an exact 15-digit synthetic IMSI using the configured test PLMN.
+/// MNC length is taken from configuration; IMSI digits alone cannot encode it.
+pub fn lab_subscriber_for_plmn(mcc: &str, mnc: &str, msin: &str) -> Result<String, Error> {
+    let plmn = LabPlmn::new(mcc, mnc)?;
+    if msin.len() != 15 - mcc.len() - mnc.len() || !msin.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(Error::InvalidRequest);
+    }
+    let subscriber = format!("{}{msin}", plmn.prefix);
+    if !plmn.permits(&subscriber) {
+        return Err(Error::InvalidRequest);
+    }
+    Ok(subscriber)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -285,14 +323,16 @@ struct Resource {
 struct State<B: CreditBackend> {
     engine: B,
     root: String,
+    plmn: LabPlmn,
     resources: BTreeMap<String, Resource>,
     keys: BTreeMap<Key, String>,
 }
 impl<B: CreditBackend> State<B> {
-    fn new(engine: B, root: String) -> Self {
+    fn new(engine: B, root: String, plmn: LabPlmn) -> Self {
         Self {
             engine,
             root,
+            plmn,
             resources: BTreeMap::new(),
             keys: BTreeMap::new(),
         }
@@ -463,6 +503,12 @@ async fn route<B: CreditBackend>(
     path: &str,
     input: ChargingDataRequest,
 ) -> Reply {
+    if !state.plmn.permits(&input.subscriber_identifier) {
+        return problem(
+            StatusCode::FORBIDDEN,
+            "subscriber outside configured laboratory PLMN",
+        );
+    }
     let key = input.key();
     if path == CHARGING_DATA {
         if input.invocation_sequence_number > 1 {
@@ -612,11 +658,27 @@ async fn request<B: CreditBackend>(
     let out = route(&mut guard, parts.uri.path(), input).await;
     Ok(out)
 }
-/// Serve HTTP/2 only on a previously-bound loopback address.
+/// Serve HTTP/2 only on a previously-bound loopback address, default 001/01.
 pub async fn serve<B: CreditBackend + 'static>(
     listener: TcpListener,
     engine: B,
 ) -> std::io::Result<()> {
+    serve_with_plmn(listener, engine, "001", "01").await
+}
+
+/// Serve HTTP/2 on loopback for exactly one explicitly configured test PLMN.
+pub async fn serve_with_plmn<B: CreditBackend + 'static>(
+    listener: TcpListener,
+    engine: B,
+    mcc: &str,
+    mnc: &str,
+) -> std::io::Result<()> {
+    let plmn = LabPlmn::new(mcc, mnc).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "invalid synthetic laboratory PLMN",
+        )
+    })?;
     let addr = listener.local_addr()?;
     if !addr.ip().is_loopback() {
         return Err(std::io::Error::new(
@@ -624,7 +686,11 @@ pub async fn serve<B: CreditBackend + 'static>(
             "CHF lab is loopback only",
         ));
     }
-    let state = Arc::new(Mutex::new(State::new(engine, format!("http://{addr}"))));
+    let state = Arc::new(Mutex::new(State::new(
+        engine,
+        format!("http://{addr}"),
+        plmn,
+    )));
     let permits = Arc::new(Semaphore::new(16));
     loop {
         let (stream, peer) = listener.accept().await?;
@@ -649,8 +715,14 @@ pub async fn serve<B: CreditBackend + 'static>(
 }
 /// Isolated synthetic balance in integral lab credits, not actual currency.
 pub fn demo_engine() -> Result<Engine, Error> {
+    demo_engine_for_plmn("001", "01", "0000000001")
+}
+
+/// Explicit lab PLMN and MSIN; no real subscriber or currency.
+pub fn demo_engine_for_plmn(mcc: &str, mnc: &str, msin: &str) -> Result<Engine, Error> {
+    let subscriber = lab_subscriber_for_plmn(mcc, mnc, msin)?;
     let mut engine = Engine::new(16, LIMIT);
-    engine.provision(LAB_SUBSCRIBER, 10_000)?;
+    engine.provision(&subscriber, 10_000)?;
     engine.tariff(10, Unit::Octets, 1)?;
     engine.tariff(20, Unit::Seconds, 1)?;
     engine.tariff(30, Unit::Events, 1)?;
@@ -864,7 +936,11 @@ mod tests {
             engine: demo_engine().unwrap(),
             fail_once: true,
         };
-        let mut state = State::new(backend, "http://127.0.0.1:7778".into());
+        let mut state = State::new(
+            backend,
+            "http://127.0.0.1:7778".into(),
+            LabPlmn::new("001", "01").unwrap(),
+        );
         let start = initial();
         let expected = reference(&start.key());
         let first = route(&mut state, CHARGING_DATA, start.clone()).await;
@@ -974,6 +1050,79 @@ mod tests {
         assert_eq!(
             (balance.available, balance.reserved, balance.debited),
             (5000, 0, 5000)
+        );
+        server.abort();
+        client.abort();
+    }
+
+    #[test]
+    fn exact_synthetic_plmn_and_msin_validation() {
+        assert_eq!(
+            lab_subscriber_for_plmn("001", "01", "0000000001").unwrap(),
+            LAB_SUBSCRIBER
+        );
+        assert_eq!(
+            lab_subscriber_for_plmn("999", "007", "000000001").unwrap(),
+            "imsi-999007000000001"
+        );
+        for (mcc, mnc, msin) in [
+            ("286", "01", "0000000001"),
+            ("01", "01", "0000000001"),
+            ("001", "1", "00000000001"),
+            ("999", "0001", "00000001"),
+            ("999", "0A7", "000000001"),
+            ("999", "007", "0000000001"),
+            ("999", "007", "00000000x"),
+        ] {
+            assert_eq!(
+                lab_subscriber_for_plmn(mcc, mnc, msin),
+                Err(Error::InvalidRequest)
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn configured_3_digit_mnc_real_h2_and_wrong_plmn_denial() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut engine = demo_engine_for_plmn("999", "007", "000000001").unwrap();
+        // Provision the wrong-PLMN account too: verify server rejects it before backend lookup.
+        engine.provision(LAB_SUBSCRIBER, 10000).unwrap();
+        let server = tokio::spawn(serve_with_plmn(listener, engine, "999", "007"));
+        let stream = TcpStream::connect(addr).await.unwrap();
+        let (mut sender, connection) = http2::handshake(TokioExecutor::new(), TokioIo::new(stream))
+            .await
+            .unwrap();
+        let client = tokio::spawn(connection);
+        let create = format!("http://{addr}{CHARGING_DATA}");
+        let mut start = initial();
+        assert_eq!(
+            send(&mut sender, &create, start.encode().unwrap()).await.0,
+            StatusCode::FORBIDDEN
+        );
+        start.subscriber_identifier = "imsi-999008000000001".into();
+        assert_eq!(
+            send(&mut sender, &create, start.encode().unwrap()).await.0,
+            StatusCode::FORBIDDEN
+        );
+        start.subscriber_identifier = lab_subscriber_for_plmn("999", "007", "000000001").unwrap();
+        let (status, location, body) = send(&mut sender, &create, start.encode().unwrap()).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let location = location.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<ChargingDataResponse>(&body)
+                .unwrap()
+                .multiple_unit_information[0]
+                .granted_unit
+                .total_volume,
+            Some(8000)
+        );
+        let mut end = update(&start);
+        end.multiple_unit_usage[0].requested_unit = None;
+        let release = format!("{location}/release");
+        assert_eq!(
+            send(&mut sender, &release, end.encode().unwrap()).await.0,
+            StatusCode::NO_CONTENT
         );
         server.abort();
         client.abort();
