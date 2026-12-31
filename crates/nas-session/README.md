@@ -1,6 +1,6 @@
 # icell-nas-session
 
-Independently implemented plain inner 5GSM codec for a narrow lab-only IPv4
+Independently implemented plain inner 5GSM codec for a narrow integration-only IPv4
 PDU session / SSC mode 1 profile. Reuses the project's NAS header crate.
 No NAS security, transport, peer state, subscriber data, or real UE interop.
 

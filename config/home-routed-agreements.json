@@ -1,0 +1,14 @@
+{
+  "tenants": [
+    {"id":"home-operator","local_plmns":[{"mcc":"001","mnc":"01"}]},
+    {"id":"visited-operator","local_plmns":[{"mcc":"999","mnc":"01"}]}
+  ],
+  "partners": [
+    {"realm":"home.icell.invalid","plmns":[{"mcc":"001","mnc":"01"}]},
+    {"realm":"visited.icell.invalid","plmns":[{"mcc":"999","mnc":"01"}]}
+  ],
+  "agreements": [
+    {"tenant":"home-operator","direction":"outbound","home":{"mcc":"001","mnc":"01"},"visited":{"mcc":"999","mnc":"01"},"partner_realm":"visited.icell.invalid","services":["S6a","Gy","Ro","N32","N9","S8"],"breakout":"home_routed"},
+    {"tenant":"visited-operator","direction":"inbound","home":{"mcc":"001","mnc":"01"},"visited":{"mcc":"999","mnc":"01"},"partner_realm":"home.icell.invalid","services":["S6a","Gy","Ro","N32","N9","S8"],"breakout":"home_routed"}
+  ]
+}

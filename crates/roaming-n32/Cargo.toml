@@ -7,7 +7,7 @@ publish = false
 
 [dependencies]
 icell-roaming-policy = { path = "../roaming-policy" }
-icell-sepp-lab = { path = "../sepp-lab" }
+icell-sepp = { path = "../sepp" }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 
 serde = { version = "1", features = ["derive"] }

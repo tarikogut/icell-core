@@ -1,6 +1,6 @@
 # iCell roaming policy
 
-Strict, transport-independent default-deny registry of lab roaming agreements.
+Strict, transport-independent default-deny registry of integration roaming agreements.
 Load sample.json with Registry::from_json, then pass an authenticated tenant
 context, exact home/visited PLMN, remote realm, service and roamer direction
 to authorize. It returns a partner and anchor PLMN decision only, not an
@@ -25,7 +25,7 @@ N9/S8 forwarding requires separate authenticated topology and tunnel state.
 Never infer tenant membership from an IMSI prefix or trust a remote-provided
 realm alone.
 
-This is an original lab authorization policy, not a 3GPP protocol stack.
+This is an original integration authorization policy, not a 3GPP protocol stack.
 No live roaming, DNS resolution, carrier connection, SEPP/N32 security,
 settlement, charging transport, inter-PLMN GTP tunnel or production MVNO
 provisioning is implemented. Configuration samples use synthetic PLMNs and

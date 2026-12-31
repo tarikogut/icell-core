@@ -10,7 +10,7 @@ use std::{
     path::Path,
 };
 const MAX_CONFIG: usize = 64 * 1024;
-const EXAMPLE: &str = include_str!("../../../config/lab.json");
+const EXAMPLE: &str = include_str!("../../../config/integration.json");
 fn bad(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message.into())
 }
@@ -62,9 +62,14 @@ pub struct Listen {
     pub hss_s6a: SocketAddrV4,
     pub hss_cx: SocketAddrV4,
     pub ocs_diameter: SocketAddrV4,
+    #[serde(default = "default_health")]
+    pub runtime_health: SocketAddrV4,
+}
+fn default_health() -> SocketAddrV4 {
+    SocketAddrV4::new(Ipv4Addr::LOCALHOST, 9090)
 }
 impl Listen {
-    pub fn all(&self) -> [(&'static str, SocketAddrV4); 6] {
+    pub fn all(&self) -> [(&'static str, SocketAddrV4); 7] {
         [
             ("amf_ngap", self.amf_ngap),
             ("nrf_sbi", self.nrf_sbi),
@@ -72,6 +77,7 @@ impl Listen {
             ("hss_s6a", self.hss_s6a),
             ("hss_cx", self.hss_cx),
             ("ocs_diameter", self.ocs_diameter),
+            ("runtime_health", self.runtime_health),
         ]
     }
 }
@@ -300,7 +306,7 @@ mod tests {
         let c = Config::example().unwrap();
         assert_eq!(c.imsi(), "999701234567890");
         assert_eq!(c.network.plmn().unwrap().encode(), [0x99, 0xf9, 0x07]);
-        let d = Config::parse(include_bytes!("../../../config/lab-001-001.json")).unwrap();
+        let d = Config::parse(include_bytes!("../../../config/integration-001-001.json")).unwrap();
         assert_eq!(d.imsi(), "001001000000001");
         assert_eq!(d.network.plmn().unwrap().encode(), [0x00, 0x11, 0x00]);
         assert_eq!(d.listen.amf_ngap.port(), 39412);

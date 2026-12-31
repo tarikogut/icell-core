@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 use icell_roaming_n32::{Lab, LocalProfile, PartnerProfile};
 use icell_roaming_policy::{Direction, Plmn, Registry, Request, Service};
-use icell_sepp_lab::TlsMaterial;
+use icell_sepp::TlsMaterial;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use serde::Deserialize;
 use std::{

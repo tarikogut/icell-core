@@ -1,9 +1,9 @@
-# HSS Diameter lab subset
+# HSS Diameter integration subset
 
 Uses RFC 6733 and 3GPP Release 18 TS 29.272 (S6a) and TS 29.229 (Cx).
 - AIR/AIA: 1–5 EPS vectors, PLMN-bound RAND/XRES/AUTN/KASME through actual PostgreSQL HSS.
-- ULR/ULA: authorized single MME location update, IPv4 APN, QCI 9 and ARP 8 lab defaults, subscribed AMBR from database, skip-subscriber-data supported.
-- UAR/UAA: registration only, configured lab IMS visited network and single S-CSCF.
+- ULR/ULA: authorized single MME location update, IPv4 APN, QCI 9 and ARP 8 integration defaults, subscribed AMBR from database, skip-subscriber-data supported.
+- UAR/UAA: registration only, configured integration IMS visited network and single S-CSCF.
 - MAR/MAA: 1–5 Digest-AKAv1-MD5 IMS AKA vectors, RAND||AUTN, XRES, CK, IK.
 - SAR/SAA: initial/reregistration only, stores S-CSCF, basic IMS identity profile XML or already available profile indication. No iFC/AS/TAS rules.
 
@@ -12,7 +12,7 @@ concrete HssRepository from icell-hss-pg implements Backend automatically.
 Unknown/unauthorized subscribers receive the same Diameter authorization failure
 to avoid enumeration. No credentials are included in Debug output. Returned wire
 contains sensitive session material: never log it, and use only in an isolated
-lab over an authenticated/authorized trusted peer channel. PeerPolicy is an
+integration over an authenticated/authorized trusted peer channel. PeerPolicy is an
 additional check, not an authentication mechanism.
 
 Not production HSS: no production Diameter listener/peer FSM, durable retransmission

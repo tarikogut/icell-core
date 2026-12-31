@@ -1,0 +1,12 @@
+[package]
+name = "icell-gtpv2c"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Bounded lab S8 GTPv2-C wire codec"
+publish = false
+[dependencies]
+icell-identity = { path="../identity" }
+tokio = { version="1", features=["net","time"] }
+[dev-dependencies]
+tokio = { version="1", features=["macros","rt-multi-thread"] }

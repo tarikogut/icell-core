@@ -1,7 +1,7 @@
 # diameter-cc
 
 Original offline Diameter Credit-Control wire subset for command 272,
-application 4. Uses the lab's bounded Diameter base codec. Implements CCR
+application 4. Uses the integration's bounded Diameter base codec. Implements CCR
 INITIAL/UPDATE/TERMINATION and CCA frame handling with one subscription,
 one rating group, explicit requested/used/granted units of seconds, total
 octets or service-specific units, CC request numbers, origins and realm,

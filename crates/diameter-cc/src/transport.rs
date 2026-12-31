@@ -180,9 +180,41 @@ pub async fn serve_one<B: icell_charging::CreditBackend>(
     if !is_loopback(listener.local_addr()?) {
         return Err(TransportError::Peer);
     }
-    let (mut socket, peer) = timeout(DEADLINE, listener.accept())
+    let (socket, peer) = timeout(DEADLINE, listener.accept())
         .await
         .map_err(|_| TransportError::Timeout)??;
+    serve_connection(socket, peer, engine, ctx, server_host, server_realm).await
+}
+/// Long-lived isolated service; each connection is bounded, and rejected
+/// peers cannot shut down the listener. Shared engine state persists.
+pub async fn serve_continuous<B: icell_charging::CreditBackend>(
+    listener: TcpListener,
+    engine: &mut B,
+    ctx: &TrustedContext<'_>,
+    server_host: &str,
+    server_realm: &str,
+) -> Result<(), TransportError> {
+    if !is_loopback(listener.local_addr()?) {
+        return Err(TransportError::Peer);
+    }
+    loop {
+        let (socket, peer) = listener.accept().await?;
+        if serve_connection(socket, peer, engine, ctx, server_host, server_realm)
+            .await
+            .is_err()
+        {
+            eprintln!("OCS peer connection rejected or interrupted");
+        }
+    }
+}
+async fn serve_connection<B: icell_charging::CreditBackend>(
+    mut socket: TcpStream,
+    peer: SocketAddr,
+    engine: &mut B,
+    ctx: &TrustedContext<'_>,
+    server_host: &str,
+    server_realm: &str,
+) -> Result<usize, TransportError> {
     if !is_loopback(peer) {
         return Err(TransportError::Peer);
     }

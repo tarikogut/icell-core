@@ -1,0 +1,13 @@
+[package]
+name = "icell-s8"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+icell-gtpu = { path = "../gtpu" }
+icell-roaming-policy = { path = "../roaming-policy" }
+tokio = { version = "1", features = ["net", "time", "rt", "macros"] }
+icell-gtpv2c = { path = "../gtpv2c" }
+icell-identity = { path = "../identity" }

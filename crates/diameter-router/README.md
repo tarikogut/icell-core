@@ -1,6 +1,6 @@
 # Diameter synthetic realm relay
 
-A statically authorized, one-route, two-sided Tokio loopback TCP lab relay.
+A statically authorized, one-route, two-sided Tokio loopback TCP integration relay.
 The trusted caller provides downstream and upstream peer identities, a local
 router identity, fixed loopback upstream address, and service choice:
 S6a AIR/ULR or Diameter Credit-Control app 4 / CCR for either Gy or Ro.

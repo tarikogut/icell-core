@@ -1,0 +1,17 @@
+[package]
+name = "icell-mvno-service"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Tenant-aware in-process MVNO HSS provisioning, AKA and prepaid charging gate"
+[dependencies]
+async-trait = "0.1"
+icell-identity = { path = "../identity" }
+icell-mvno-pg = { path = "../mvno-pg" }
+icell-hss-pg = { path = "../hss-pg" }
+icell-charging = { path = "../charging" }
+icell-charging-pg = { path = "../charging-pg" }
+icell-roaming-policy = { path = "../roaming-policy" }
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio-postgres = "0.7"

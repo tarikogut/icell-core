@@ -19,7 +19,7 @@ Algorithm identifiers are represented but this crate implements no algorithms.
 
 EAP, EPS interworking, non-IMEISV PEI, authentication result/reject, other NAS
 messages/IEs and protected outer envelopes are deliberately rejected. The
-strict lab subset rejects unfamiliar IEs rather than implementing the broader
+strict integration subset rejects unfamiliar IEs rather than implementing the broader
 TS 24.501 unknown-IE recovery rules. The 4096-byte cap is a local defense,
 not a universal 3GPP maximum. No claim of complete NAS conformance or real UE
 interoperability is made. Tests use synthetic wire vectors only.

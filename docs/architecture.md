@@ -6,7 +6,7 @@ Original Rust libraries implement bounded protocol interfaces and state machines
 | --- | --- | --- |
 | N1 / NAS | 5G authenticated protected registration, 5GSM IPv4 establishment and encrypted transport, EPS framing, EPS AKA and AES security | Actual UE over N2/S1, timers, retransmission, mobility, identity recovery, capability permutations |
 | N2/S1 | Linux SCTP; scoped NG Setup verified with independent UERANSIM; Initial UE and UL/DL NAS APER golden vectors; S1AP setup envelope golden vectors | Full UE-associated NGAP, Initial Context Setup, PDU Session Resource Setup, paging and S1AP |
-| UDM/AUSF/UDR | Lab subscriber + AKA lifecycle; PostgreSQL HSS separate from in-memory UDM | Durable database, SUCI protection, resynchronization, full TS 29-series SBI and authorization |
+| UDM/AUSF/UDR | Integration subscriber + AKA lifecycle; PostgreSQL HSS separate from in-memory UDM | Durable database, SUCI protection, resynchronization, full TS 29-series SBI and authorization |
 | AMF/MME | In-process 5G registration; synthetic EPS AKA/SMC then trusted-event LTE bearer/radio completion | Actual attach, UE context lifecycle, service request, mobility and EPS/5GS interworking |
 | NRF | Loopback HTTP/2 NF discovery and lifecycle | Complete schemas, interoperable client NFs, TLS/auth |
 | SMF/UPF | Authenticated synthetic N1 session, IPv4/TEID/QFI allocation, GTP-U packet validation, PFCP header/heartbeat | N11/N4 session establishment, N3 UDP, isolated TUN, real UE packet exchange, policy, charging, QoS and release |

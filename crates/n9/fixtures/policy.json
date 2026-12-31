@@ -1,0 +1,78 @@
+{
+  "tenants": [
+    {
+      "id": "visited",
+      "local_plmns": [
+        {
+          "mcc": "999",
+          "mnc": "71"
+        }
+      ]
+    },
+    {
+      "id": "home",
+      "local_plmns": [
+        {
+          "mcc": "999",
+          "mnc": "70"
+        }
+      ]
+    }
+  ],
+  "partners": [
+    {
+      "realm": "home.lab.invalid",
+      "plmns": [
+        {
+          "mcc": "999",
+          "mnc": "70"
+        }
+      ]
+    },
+    {
+      "realm": "visited.lab.invalid",
+      "plmns": [
+        {
+          "mcc": "999",
+          "mnc": "71"
+        }
+      ]
+    }
+  ],
+  "agreements": [
+    {
+      "tenant": "visited",
+      "direction": "inbound",
+      "home": {
+        "mcc": "999",
+        "mnc": "70"
+      },
+      "visited": {
+        "mcc": "999",
+        "mnc": "71"
+      },
+      "partner_realm": "home.lab.invalid",
+      "services": [
+        "N9"
+      ],
+      "breakout": "home_routed"
+    },
+    {
+      "tenant": "home",
+      "direction": "outbound",
+      "home": {
+        "mcc": "999",
+        "mnc": "70"
+      },
+      "visited": {
+        "mcc": "999",
+        "mnc": "71"
+      },
+      "partner_realm": "visited.lab.invalid",
+      "services": [
+        "N9"
+      ],
+      "breakout": "home_routed"
+    }
+  ]
+}

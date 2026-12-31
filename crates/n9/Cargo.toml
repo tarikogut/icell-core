@@ -1,0 +1,10 @@
+[package]
+name = "icell-n9"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+description = "Bounded loopback GTP-U N9 roaming laboratory transport"
+[dependencies]
+icell-gtpu = { path = "../gtpu" }
+icell-roaming-policy = { path = "../roaming-policy" }

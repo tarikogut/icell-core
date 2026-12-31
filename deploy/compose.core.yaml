@@ -1,0 +1,42 @@
+# Integration deployment. Isolated single network namespace, no published ports.
+services:
+  postgres:
+    image: postgres:16-bookworm
+    environment:
+      POSTGRES_DB: icell
+      POSTGRES_USER: icell
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_password
+    secrets: [pg_password]
+    command: ["postgres", "-c", "listen_addresses=127.0.0.1"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U icell -d icell"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    volumes:
+      - icell_pg:/var/lib/postgresql/data
+    restart: unless-stopped
+  core:
+    build:
+      context: ..
+      dockerfile: Dockerfile.core
+    image: icell-core:integration
+    network_mode: service:postgres
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ICELL_CONFIG: /etc/icell/profile.json
+      ICELL_DB_DSN_FILE: /run/secrets/db_dsn
+    volumes:
+      - ${ICELL_CONFIG_FILE:?set ICELL_CONFIG_FILE}:/etc/icell/profile.json:ro
+    secrets: [db_dsn]
+    restart: unless-stopped
+    stop_grace_period: 15s
+secrets:
+  pg_password:
+    file: ${ICELL_POSTGRES_PASSWORD_FILE:?set ICELL_POSTGRES_PASSWORD_FILE}
+  db_dsn:
+    file: ${ICELL_DB_DSN_FILE:?set ICELL_DB_DSN_FILE}
+volumes:
+  icell_pg:

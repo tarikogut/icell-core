@@ -9,5 +9,5 @@ publish = false
 icell-charging = { path = "../charging" }
 icell-amf-nas = { path = "../amf-nas" }
 icell-session = { path = "../session" }
-icell-upf-lab = { path = "../upf-lab" }
+icell-upf-packet = { path = "../upf-packet" }
 icell-gtpu = { path = "../gtpu" }

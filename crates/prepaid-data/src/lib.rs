@@ -4,7 +4,7 @@
 use icell_amf_nas::Controller;
 use icell_charging::{Decision, Engine, Phase, Request, Unit};
 use icell_session::{Manager, Resources, State};
-use icell_upf_lab::Downlink;
+use icell_upf_packet::Downlink;
 use std::net::Ipv4Addr;
 
 #[derive(Debug)]
@@ -15,7 +15,7 @@ pub enum Error {
     Closed,
     Overflow,
     Credit(icell_charging::Error),
-    Packet(icell_upf_lab::Error),
+    Packet(icell_upf_packet::Error),
     Gtp(icell_gtpu::Error),
 }
 pub struct Quota {
@@ -123,7 +123,7 @@ impl Quota {
         if icell_gtpu::Packet::decode(wire).map_err(Error::Gtp)?.teid != self.resources.upf_teid {
             return Err(Error::WrongSession);
         }
-        let packet = icell_upf_lab::uplink(manager, peer, wire).map_err(Error::Packet)?;
+        let packet = icell_upf_packet::uplink(manager, peer, wire).map_err(Error::Packet)?;
         self.count(packet.len())?;
         Ok(packet)
     }
@@ -133,7 +133,7 @@ impl Quota {
         if destination != self.resources.ue_ipv4.octets() {
             return Err(Error::WrongSession);
         }
-        let wrapped = icell_upf_lab::downlink(manager, packet).map_err(Error::Packet)?;
+        let wrapped = icell_upf_packet::downlink(manager, packet).map_err(Error::Packet)?;
         self.count(packet.len())?;
         Ok(wrapped)
     }

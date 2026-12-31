@@ -234,7 +234,7 @@ pub async fn serve_one<B: Backend>(
     application: Application,
     backend: &B,
 ) -> Result<usize, Error> {
-    serve(listener, policy, application, backend, None).await
+    serve(&listener, policy, application, backend, None).await
 }
 
 /// Explicit synthetic relay identity from trusted configuration, independent
@@ -256,7 +256,7 @@ pub async fn serve_relay_one<B: Backend>(
     application: Application,
     backend: &B,
 ) -> Result<usize, Error> {
-    serve(listener, policy, application, backend, Some(relay)).await
+    serve(&listener, policy, application, backend, Some(relay)).await
 }
 fn strip_relay(wire: &[u8], policy: &PeerPolicy<'_>) -> Result<Zeroizing<Vec<u8>>, Error> {
     const ROUTE_RECORD: u32 = 282;
@@ -286,12 +286,23 @@ fn strip_relay(wire: &[u8], policy: &PeerPolicy<'_>) -> Result<Zeroizing<Vec<u8>
     ))
 }
 async fn serve<B: Backend>(
-    listener: TcpListener,
+    listener: &TcpListener,
     policy: &PeerPolicy<'_>,
     application: Application,
     backend: &B,
     relay: Option<&RelayPeer<'_>>,
 ) -> Result<usize, Error> {
+    validate_listener(listener, policy, relay)?;
+    let (socket, peer) = timeout(DEADLINE, listener.accept())
+        .await
+        .map_err(|_| Error::Timeout)??;
+    serve_connection(socket, peer, policy, application, backend, relay).await
+}
+fn validate_listener(
+    listener: &TcpListener,
+    policy: &PeerPolicy<'_>,
+    relay: Option<&RelayPeer<'_>>,
+) -> Result<(), Error> {
     if !is_loopback(listener.local_addr()?) {
         return Err(Error::Peer);
     }
@@ -313,9 +324,38 @@ async fn serve<B: Backend>(
             return Err(Error::Peer);
         }
     }
-    let (mut socket, peer) = timeout(DEADLINE, listener.accept())
-        .await
-        .map_err(|_| Error::Timeout)??;
+    Ok(())
+}
+/// Long-lived isolated service: sequential bounded connections, no peer error
+/// terminates the listener. Transport trust still requires real authentication
+/// before enabling any non-loopback deployment.
+pub async fn serve_continuous<B: Backend>(
+    listener: TcpListener,
+    policy: &PeerPolicy<'_>,
+    application: Application,
+    backend: &B,
+    relay: Option<&RelayPeer<'_>>,
+) -> Result<(), Error> {
+    validate_listener(&listener, policy, relay)?;
+    loop {
+        let (socket, peer) = listener.accept().await?;
+        if serve_connection(socket, peer, policy, application, backend, relay)
+            .await
+            .is_err()
+        {
+            // No subscriber, vector, credentials or wire data in logs.
+            eprintln!("HSS peer connection rejected or interrupted");
+        }
+    }
+}
+async fn serve_connection<B: Backend>(
+    mut socket: TcpStream,
+    peer: SocketAddr,
+    policy: &PeerPolicy<'_>,
+    application: Application,
+    backend: &B,
+    relay: Option<&RelayPeer<'_>>,
+) -> Result<usize, Error> {
     if !is_loopback(peer) {
         return Err(Error::Peer);
     }

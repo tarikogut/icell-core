@@ -25,12 +25,12 @@ References:
 - [ITU-T X.691](https://www.itu.int/rec/T-REC-X.691), aligned packed encoding rules.
 - [rasn](https://github.com/librasn/rasn) and [asn1tools](https://github.com/eerimoq/asn1tools), separate APER implementations.
 
-The lab binary `ng_setup_lab` only binds Linux IPv4 loopback and exits after one synthetic NG Setup association.
+The integration binary `ngap_setup` only binds Linux IPv4 loopback and exits after one synthetic NG Setup association.
 
 
 ## Independent peer test
 
-2026-12-31, ARM64 Linux via Docker Desktop: `ng_setup_lab` compiled with official Rust 1.95.0 image, then executed with independent UERANSIM v3.4.0 nr-gnb in a single disposable container with `--network none`, loopback only, no published ports. The gNB configuration is included in `fixtures/lab-gnb.yaml`.
+2026-12-31, ARM64 Linux via Docker Desktop: `ngap_setup` compiled with official Rust 1.95.0 image, then executed with independent UERANSIM v3.4.0 nr-gnb in a single disposable container with `--network none`, loopback only, no published ports. The gNB configuration is included in `fixtures/lab-gnb.yaml`.
 
 Observed peer log:
 ```text
@@ -52,6 +52,6 @@ This is a wire-codec milestone only. No UE ID allocation, context association bi
 
 ## Configurable NG Setup Response
 
-The public `ng::encode_ng_setup_response(&NgSetupResponseConfig)` now builds the actual restricted APER response dynamically: explicit PLMN identity, AMF name, region, set, pointer, relative capacity and one SST. It validates PrintableString length/alphabet, the PLMN digit encoding, 10-bit AMF set and 6-bit pointer. There is no silent fallback to fixture data. `ng::encode_plmn_digits(mcc, mnc)` converts three-digit MCC and two/three-digit MNC strings while retaining leading zeros and MNC width; syntactic validity does not establish a right to transmit on a real PLMN. The original standalone lab peer demonstration remains a fixed synthetic fixture example.
+The public `ng::encode_ng_setup_response(&NgSetupResponseConfig)` now builds the actual restricted APER response dynamically: explicit PLMN identity, AMF name, region, set, pointer, relative capacity and one SST. It validates PrintableString length/alphabet, the PLMN digit encoding, 10-bit AMF set and 6-bit pointer. There is no silent fallback to fixture data. `ng::encode_plmn_digits(mcc, mnc)` converts three-digit MCC and two/three-digit MNC strings while retaining leading zeros and MNC width; syntactic validity does not establish a right to transmit on a real PLMN. The original standalone integration peer demonstration remains a fixed synthetic fixture example.
 
 Three independent response vectors match byte-for-byte: 001-01, 999-70 and 310-260 (different name, region/set/pointer, capacity, SST), with negative configuration cases rejected. Combined native crate tests: 13 passed. The response is still a one-GUAMI, one-PLMN, one-SST root subset; SD, multiple entries and extensions are explicitly outside its scope.

@@ -1,9 +1,9 @@
 # icell-mvno-pg
 
-Durable registry for restricted lab MVNO hosting and roaming policy.
+Durable registry for restricted integration MVNO hosting and roaming policy.
 Not a full BSS, provisioning system, home/visited network interface or roaming
 agreement. No public carrier attachment or real IMSIs/SIM credentials.
-The lab permits MCC 001 and 999 only and a fixed 15-digit IMSI profile.
+The integration permits MCC 001 and 999 only and a fixed 15-digit IMSI profile.
 
 - Operator registration and tenant policy (one hosted operator, home PLMN,
   one IMSI ownership prefix, explicit serving PLMN allowlist and APN/DNN list).
@@ -33,7 +33,7 @@ roles must be restricted to trusted service accounts; not a per-tenant DB
 login or row-level security implementation. Do not expose a general SQL
 interface. The caller owns connection task, secrets, TLS, migration rights and
 process authorization; this crate embeds none. Use migrations in a dedicated
-lab database. No operator/tenant/subscriber mutation or deletion API, no
+integration database. No operator/tenant/subscriber mutation or deletion API, no
 dynamic roaming policy distribution, no transport/routing, no RAN/SIM/eSIM
 activation, no inter-operator settlement, no live carrier claims.
 
@@ -51,7 +51,7 @@ ICELL_MVNO_TEST_DATABASE_URL and run cargo test -p icell-mvno-pg --test postgres
 ## Trusted local administration CLI
 
 Use the existing project Rust toolchain. No automatic database selection or
-creation; explicitly specify the dedicated lab DB via an environment variable.
+creation; explicitly specify the dedicated integration DB via an environment variable.
 The CLI rejects nonlocal database destinations (only explicit absolute Unix
 socket paths or numeric loopback addresses). Its trust boundary is the
 already-authorized local OS operator, not external tenant users. If using a
@@ -60,7 +60,7 @@ connection, not this local CLI.
 
 Example (replace the socket directory with the one for your separate test DB):
 
-    export ICELL_MVNO_DATABASE_URL='host=/absolute/private/socket port=55450 user=labadmin dbname=icell_mvno_lab'
+    export ICELL_MVNO_DATABASE_URL='host=/absolute/private/socket port=55450 user=labadmin dbname=icell_mvno_service'
     cargo run -p icell-mvno-pg --bin mvno-admin -- migrate
     cargo run -p icell-mvno-pg --bin mvno-admin -- operator-add host-lab 001-01
     cargo run -p icell-mvno-pg --bin mvno-admin -- tenant-add blue host-lab 001-01 001011 001-01,999-70 internet,ims

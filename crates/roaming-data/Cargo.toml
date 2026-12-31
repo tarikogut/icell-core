@@ -1,0 +1,17 @@
+[package]
+name = "icell-roaming-data"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+[dependencies]
+icell-roaming-policy = { path = "../roaming-policy" }
+icell-identity = { path = "../identity" }
+icell-gtpv2c = { path = "../gtpv2c" }
+icell-s8 = { path = "../s8" }
+icell-n9 = { path = "../n9" }
+icell-n16 = { path = "../n16" }
+icell-pfcp-session = { path = "../pfcp-session" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros","rt-multi-thread","net","time"] }

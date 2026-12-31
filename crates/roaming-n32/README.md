@@ -8,7 +8,7 @@ partner realm+remote PLMN to a pinned leaf certificate, reserved FQDN and
 loopback address. No request can supply its own endpoint or key. The policy
 check occurs before constructing any SEPP endpoint/peer or opening a socket.
 The peer certificate must match its provisioned pin and pass normal mutual
-TLS validation from icell-sepp-lab.
+TLS validation from icell-sepp.
 
 Tests use two tenant profiles sharing the host PLMN, two partner profiles,
 ephemeral CA/leaf credentials and loopback listeners. Unauthorized tenant,
@@ -18,11 +18,11 @@ No DNS lookup, carrier traffic, live interconnect, N32-f, PRINS, inter-PLMN
 user-plane transport, or subscriber data forwarding. The remote test server
 uses the independent SEPP server's pinned peer allow-list, not a fully
 integrated inbound roaming-policy listener. The application must authenticate
-tenant/subscriber context before invoking Lab::exchange.
+tenant/subscriber context before invoking Integration::exchange.
 
 ## Explicit local profile configuration
 
-Copy profile.example.json and supply separately generated lab DER certificate
+Copy profile.example.json and supply separately generated integration DER certificate
 files. The local key file must be PKCS#8 DER. Relative paths are resolved
 against the profile JSON's directory. Use independently provisioned test CA,
 client-auth leaf certificate (tenant FQDN), private key and remote server leaf

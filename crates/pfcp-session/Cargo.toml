@@ -1,0 +1,8 @@
+[package]
+name = "icell-pfcp-session"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Strict IPv4 lab PFCP session and PDR/FAR state codec"
+[dependencies]
+icell-pfcp = { path = "../pfcp" }

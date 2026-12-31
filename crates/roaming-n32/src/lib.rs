@@ -3,7 +3,7 @@
 //! No N32-f forwarding or production roaming.
 #![forbid(unsafe_code)]
 use icell_roaming_policy::{Decision, Direction, Plmn, Registry, Request, Service};
-use icell_sepp_lab::{Endpoint, Peer, PlmnId, SecNegotiateRspData, TlsMaterial};
+use icell_sepp::{Endpoint, Peer, PlmnId, SecNegotiateRspData, TlsMaterial};
 use rustls::pki_types::CertificateDer;
 use std::{collections::HashMap, net::SocketAddr};
 
@@ -16,15 +16,15 @@ pub enum Error {
     Policy(icell_roaming_policy::Error),
     MissingLocalIdentity,
     MissingPartnerIdentity,
-    Sepp(icell_sepp_lab::Error),
+    Sepp(icell_sepp::Error),
 }
 impl From<icell_roaming_policy::Error> for Error {
     fn from(e: icell_roaming_policy::Error) -> Self {
         Self::Policy(e)
     }
 }
-impl From<icell_sepp_lab::Error> for Error {
-    fn from(e: icell_sepp_lab::Error) -> Self {
+impl From<icell_sepp::Error> for Error {
+    fn from(e: icell_sepp::Error) -> Self {
         Self::Sepp(e)
     }
 }
@@ -189,8 +189,7 @@ impl Lab {
             chain: local.tls.chain.clone(),
             key: local.tls.key.clone_key(),
         };
-        let response =
-            icell_sepp_lab::exchange(remote.address, &local_endpoint, &peer, tls).await?;
+        let response = icell_sepp::exchange(remote.address, &local_endpoint, &peer, tls).await?;
         Ok(Negotiated { decision, response })
     }
 }
@@ -198,7 +197,7 @@ impl Lab {
 mod tests {
     use super::*;
     use icell_roaming_policy::Breakout;
-    use icell_sepp_lab::SecurityCapability;
+    use icell_sepp::SecurityCapability;
     use rcgen::{
         BasicConstraints, Certificate, CertificateParams, ExtendedKeyUsagePurpose, IsCa, KeyPair,
         KeyUsagePurpose,
@@ -327,7 +326,7 @@ mod tests {
             .await
             .is_err());
 
-        let server = tokio::spawn(icell_sepp_lab::serve(
+        let server = tokio::spawn(icell_sepp::serve(
             listener,
             server_endpoint,
             client_peer,

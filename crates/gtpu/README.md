@@ -2,7 +2,7 @@
 
 Original Rust implementation of a bounded subset of GTPv1-U:
 - exact packet length after the first 8 octets, version/PT bits, TEID, G-PDU opaque T-PDU;
-- S/PN/E optional fields and bounded extension chains (16 maximum; 65535-byte lab limit);
+- S/PN/E optional fields and bounded extension chains (16 maximum; 65535-byte integration limit);
 - Echo Request/Response basic profile (TEID zero and sequence; mandatory Recovery encoded as zero, obsolete receiver counter ignored);
 - minimal PDU Session Container (0x85), uplink/downlink QFI and downlink RQI, without extra timing/PPP/sequence fields.
 

@@ -2,9 +2,9 @@
 
 Original HTTP/2 prior-knowledge cleartext loopback API with the iCell charging engine for a restricted session-based Nchf ConvergedCharging interface. It implements the public standard's URI, JSON naming, quota grant and HTTP success-code subset, as original iCell code.
 
-Primary references: [3GPP TS 32.291 Release 17 v17.11.0](https://www.etsi.org/deliver/etsi_ts/132200_132299/132291/17.11.00_60/ts_132291v171100p.pdf), clauses 5.2.2, 6.1.3 and 6.1.6. The lab uses standard 201 Create, 200 Update and 204 Release responses. No external peer interoperability is claimed.
+Primary references: [3GPP TS 32.291 Release 17 v17.11.0](https://www.etsi.org/deliver/etsi_ts/132200_132299/132291/17.11.00_60/ts_132291v171100p.pdf), clauses 5.2.2, 6.1.3 and 6.1.6. The integration uses standard 201 Create, 200 Update and 204 Release responses. No external peer interoperability is claimed.
 
-Run `cargo run -p icell-chf-sbi` to access loopback 127.0.0.1:7778, and stop when done. The default synthetic subscriber is imsi-001010000000001, with 10,000 integral lab credits. Tariffs: group 10 totalVolume octets, 20 time seconds, 30 serviceSpecificUnits events; 1 credit each. No real account or payment.
+Run `cargo run -p icell-chf-sbi` to access loopback 127.0.0.1:7778, and stop when done. The default synthetic subscriber is imsi-001010000000001, with 10,000 integral integration credits. Tariffs: group 10 totalVolume octets, 20 time seconds, 30 serviceSpecificUnits events; 1 credit each. No real account or payment.
 
 - POST /nchf-convergedcharging/v1/chargingdata: reserve initial quota; 201 + absolute Location.
 - POST .../{ref}/update: current usage report and subsequent quota; 200 + grantedUnit and resultCode.

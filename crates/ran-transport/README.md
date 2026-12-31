@@ -1,4 +1,4 @@
-# RAN SCTP lab transport
+# RAN SCTP integration transport
 
 This independent crate provides an actual Linux SCTP transport for local testing, not an NGAP or S1AP application-layer implementation. Both endpoints must use IPv4 loopback. No socket is bound to a public interface, and nothing transmits unless the caller explicitly creates an association.
 

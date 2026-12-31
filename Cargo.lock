@@ -39,6 +39,12 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "base64"
+version = "0.22.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
+
+[[package]]
+name = "base64"
 version = "0.23.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
@@ -300,6 +306,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
+name = "errno"
+version = "0.3.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "fallible-iterator"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -549,7 +565,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "icell-amf-lab"
+name = "icell-amf-auth"
 version = "0.1.0"
 dependencies = [
  "icell-aka",
@@ -651,6 +667,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "icell-core-runtime"
+version = "0.1.0"
+dependencies = [
+ "diameter-cc",
+ "icell-charging-pg",
+ "icell-chf-sbi",
+ "icell-config",
+ "icell-hss-diameter",
+ "icell-hss-pg",
+ "icell-mvno-pg",
+ "icell-nrf-sbi",
+ "tokio",
+ "tokio-postgres",
+]
+
+[[package]]
 name = "icell-eps-auth-nas"
 version = "0.1.0"
 
@@ -672,6 +704,14 @@ dependencies = [
 [[package]]
 name = "icell-gtpu"
 version = "0.1.0"
+
+[[package]]
+name = "icell-gtpv2c"
+version = "0.1.0"
+dependencies = [
+ "icell-identity",
+ "tokio",
+]
 
 [[package]]
 name = "icell-hss-diameter"
@@ -705,7 +745,7 @@ name = "icell-identity"
 version = "0.1.0"
 
 [[package]]
-name = "icell-lab-demo"
+name = "icell-integration-demo"
 version = "0.1.0"
 dependencies = [
  "icell-aka",
@@ -726,8 +766,8 @@ dependencies = [
  "icell-nas-transport",
  "icell-prepaid-data",
  "icell-session",
- "icell-smf-lab",
- "icell-upf-lab",
+ "icell-smf-session",
+ "icell-upf-packet",
 ]
 
 [[package]]
@@ -738,7 +778,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "icell-mvno-lab"
+name = "icell-mvno-pg"
+version = "0.1.0"
+dependencies = [
+ "icell-identity",
+ "tokio",
+ "tokio-postgres",
+]
+
+[[package]]
+name = "icell-mvno-service"
 version = "0.1.0"
 dependencies = [
  "async-trait",
@@ -753,12 +802,41 @@ dependencies = [
 ]
 
 [[package]]
-name = "icell-mvno-pg"
+name = "icell-n16"
 version = "0.1.0"
 dependencies = [
- "icell-identity",
+ "base64 0.22.1",
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "icell-roaming-policy",
+ "serde",
+ "serde_json",
  "tokio",
- "tokio-postgres",
+]
+
+[[package]]
+name = "icell-n32-forward"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "icell-sepp",
+ "rcgen",
+ "rustls",
+ "tokio",
+ "tokio-rustls",
+]
+
+[[package]]
+name = "icell-n9"
+version = "0.1.0"
+dependencies = [
+ "icell-gtpu",
+ "icell-roaming-policy",
 ]
 
 [[package]]
@@ -843,6 +921,13 @@ name = "icell-pfcp"
 version = "0.1.0"
 
 [[package]]
+name = "icell-pfcp-session"
+version = "0.1.0"
+dependencies = [
+ "icell-pfcp",
+]
+
+[[package]]
 name = "icell-prepaid-data"
 version = "0.1.0"
 dependencies = [
@@ -850,7 +935,23 @@ dependencies = [
  "icell-charging",
  "icell-gtpu",
  "icell-session",
- "icell-upf-lab",
+ "icell-upf-packet",
+]
+
+[[package]]
+name = "icell-roaming-data"
+version = "0.1.0"
+dependencies = [
+ "icell-gtpv2c",
+ "icell-identity",
+ "icell-n16",
+ "icell-n9",
+ "icell-pfcp-session",
+ "icell-roaming-policy",
+ "icell-s8",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -858,7 +959,7 @@ name = "icell-roaming-n32"
 version = "0.1.0"
 dependencies = [
  "icell-roaming-policy",
- "icell-sepp-lab",
+ "icell-sepp",
  "rcgen",
  "rustls",
  "serde",
@@ -875,7 +976,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "icell-sepp-lab"
+name = "icell-s8"
+version = "0.1.0"
+dependencies = [
+ "icell-gtpu",
+ "icell-gtpv2c",
+ "icell-identity",
+ "icell-roaming-policy",
+ "tokio",
+]
+
+[[package]]
+name = "icell-sepp"
 version = "0.1.0"
 dependencies = [
  "bytes",
@@ -898,7 +1010,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "icell-smf-lab"
+name = "icell-smf-session"
 version = "0.1.0"
 dependencies = [
  "icell-amf-nas",
@@ -908,7 +1020,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "icell-upf-lab"
+name = "icell-upf-packet"
 version = "0.1.0"
 dependencies = [
  "icell-gtpu",
@@ -1157,7 +1269,7 @@ version = "0.6.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "66fa7b6325c7a79f4910bff926c57c858fd5fcd64ce0d8e8da19ab0719466ce0"
 dependencies = [
- "base64",
+ "base64 0.23.1",
  "byteorder",
  "bytes",
  "fallible-iterator",
@@ -1467,6 +1579,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
+name = "signal-hook-registry"
+version = "1.4.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e8688983a5d291cd2220e0f2823aa7b29a2c221ae7066b5815408ea3a3808a34"
+dependencies = [
+ "errno",
+ "libc",
+]
+
+[[package]]
 name = "siphasher"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1595,6 +1717,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-link 0.101.0",

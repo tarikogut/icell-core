@@ -1,0 +1,19 @@
+[package]
+name = "icell-n32-forward"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Certificate-correlated TLS N32-f static SBI forwarding lab"
+
+[dependencies]
+icell-sepp = { path = "../sepp" }
+bytes = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "server", "http2"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
+
+[dev-dependencies]
+rcgen = { version = "0.13", default-features = false, features = ["ring", "crypto"] }
