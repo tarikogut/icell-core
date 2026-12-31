@@ -1,0 +1,14 @@
+{
+  "policy_file": "roaming-lab.json",
+  "tenant": "host-mvno-a",
+  "direction": "outbound",
+  "home": {"mcc":"001","mnc":"01"},
+  "visited": {"mcc":"999","mnc":"01"},
+  "partner_realm": "partner-one.lab.invalid",
+  "service": "S6a",
+  "listen": "127.0.0.1:3867",
+  "upstream_address": "127.0.0.1:3868",
+  "downstream": {"host":"mme.partner-one.lab.invalid","realm":"partner-one.lab.invalid"},
+  "router": {"host":"dra.icell.invalid","realm":"router.icell.invalid"},
+  "upstream": {"host":"hss.icell.invalid","realm":"icell.invalid"}
+}

@@ -1,0 +1,12 @@
+[package]
+name = "icell-mvno-pg"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Tenant-scoped MVNO hosting registry for isolated iCell labs"
+publish = false
+
+[dependencies]
+icell-identity = { path = "../identity" }
+tokio-postgres = "0.7"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

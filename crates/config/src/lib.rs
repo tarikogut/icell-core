@@ -88,6 +88,18 @@ pub struct Diameter {
     pub charging_peer_host: String,
     pub service_context: String,
     pub rating_group: u32,
+    #[serde(default)]
+    pub hss_s6a_relay: Option<Relay>,
+}
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Relay {
+    pub relay_host: String,
+    pub relay_realm: String,
+    pub original_host: String,
+    pub original_realm: String,
+    pub visited_mcc: String,
+    pub visited_mnc: String,
 }
 fn dns(s: &str) -> bool {
     !s.is_empty()
@@ -237,6 +249,23 @@ impl Config {
             || d.rating_group == 0
         {
             return Err(bad("invalid Diameter identity, peer or rating group"));
+        }
+        if self.diameter.hss_s6a_relay.as_ref().is_some_and(|r| {
+            [
+                &r.relay_host,
+                &r.relay_realm,
+                &r.original_host,
+                &r.original_realm,
+            ]
+            .iter()
+            .any(|s| !dns(s))
+                || r.relay_host == r.original_host
+                || r.original_realm == self.diameter.realm
+                || Plmn::new(&r.visited_mcc, &r.visited_mnc).is_err()
+                || !matches!(r.visited_mcc.as_str(), "001" | "999")
+                || (r.visited_mcc == self.network.mcc && r.visited_mnc == self.network.mnc)
+        }) {
+            return Err(bad("invalid explicit HSS S6a relay policy"));
         }
         Ok(())
     }

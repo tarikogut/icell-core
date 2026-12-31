@@ -1,5 +1,5 @@
 use icell_hss_diameter::{
-    transport::{serve_one, Application},
+    transport::{serve_one, serve_relay_one, Application, RelayPeer},
     PeerPolicy,
 };
 use icell_hss_pg::HssRepository;
@@ -32,13 +32,18 @@ async fn main() -> io::Result<()> {
         .map_err(|_| io::Error::other("HSS migration failed"))?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     let d = &c.diameter;
+    let relay = if matches!(app, Application::S6a) {
+        d.hss_s6a_relay.as_ref()
+    } else {
+        None
+    };
     let policy = PeerPolicy {
-        origin_host: peer,
-        origin_realm: &d.realm,
+        origin_host: relay.map_or(peer.as_str(), |r| r.original_host.as_str()),
+        origin_realm: relay.map_or(d.realm.as_str(), |r| r.original_realm.as_str()),
         hss_host: &d.hss_host,
         hss_realm: &d.realm,
-        mcc: &c.network.mcc,
-        mnc: &c.network.mnc,
+        mcc: relay.map_or(c.network.mcc.as_str(), |r| r.visited_mcc.as_str()),
+        mnc: relay.map_or(c.network.mnc.as_str(), |r| r.visited_mnc.as_str()),
         ims_visited_network: &d.ims_visited_network,
         scscf: &d.scscf_uri,
     };
@@ -49,8 +54,15 @@ async fn main() -> io::Result<()> {
         c.network.mcc,
         c.network.mnc
     );
-    serve_one(listener, &policy, app, &repo)
-        .await
-        .map_err(|_| io::Error::other("HSS lab connection ended or rejected"))?;
+    let result = if let Some(r) = relay {
+        let proxy = RelayPeer {
+            host: &r.relay_host,
+            realm: &r.relay_realm,
+        };
+        serve_relay_one(listener, &policy, &proxy, app, &repo).await
+    } else {
+        serve_one(listener, &policy, app, &repo).await
+    };
+    result.map_err(|_| io::Error::other("HSS lab connection ended or rejected"))?;
     Ok(())
 }

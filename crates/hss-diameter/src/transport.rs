@@ -234,10 +234,85 @@ pub async fn serve_one<B: Backend>(
     application: Application,
     backend: &B,
 ) -> Result<usize, Error> {
+    serve(listener, policy, application, backend, None).await
+}
+
+/// Explicit synthetic relay identity from trusted configuration, independent
+/// of the original peer identity in `PeerPolicy`. Loopback cannot authenticate
+/// a peer; use only on an isolated local machine with synthetic subscribers.
+pub struct RelayPeer<'a> {
+    pub host: &'a str,
+    pub realm: &'a str,
+}
+/// Explicit one-hop relay mode. Direct mode never accepts Route-Record.
+/// Here, the CER identity must match the configured relay, while the request's
+/// Origin-Host/Realm must match the separately configured original peer. A
+/// single mandatory Route-Record for that original peer is required; only
+/// that AVP is stripped before passing to the existing strict HSS handler.
+pub async fn serve_relay_one<B: Backend>(
+    listener: TcpListener,
+    policy: &PeerPolicy<'_>,
+    relay: &RelayPeer<'_>,
+    application: Application,
+    backend: &B,
+) -> Result<usize, Error> {
+    serve(listener, policy, application, backend, Some(relay)).await
+}
+fn strip_relay(wire: &[u8], policy: &PeerPolicy<'_>) -> Result<Zeroizing<Vec<u8>>, Error> {
+    const ROUTE_RECORD: u32 = 282;
+    let m = Message::parse(wire)?;
+    let mut entries = m
+        .avps
+        .iter()
+        .filter(|a| a.vendor.is_none() && a.code == ROUTE_RECORD);
+    let record = entries.next().ok_or(Error::Peer)?;
+    if !record.mandatory || record.data != policy.origin_host.as_bytes() || entries.next().is_some()
+    {
+        return Err(Error::Peer);
+    }
+    // All unrelated AVPs, including unexpected vendor-specific ones, retain
+    // their existing strict validation in crate::decode.
+    let avps = m
+        .avps
+        .into_iter()
+        .filter(|a| !(a.vendor.is_none() && a.code == ROUTE_RECORD))
+        .collect();
+    Ok(Zeroizing::new(
+        Message {
+            header: m.header,
+            avps,
+        }
+        .encode()?,
+    ))
+}
+async fn serve<B: Backend>(
+    listener: TcpListener,
+    policy: &PeerPolicy<'_>,
+    application: Application,
+    backend: &B,
+    relay: Option<&RelayPeer<'_>>,
+) -> Result<usize, Error> {
     if !is_loopback(listener.local_addr()?) {
         return Err(Error::Peer);
     }
     crate::validate_peer(policy)?;
+    if let Some(r) = relay {
+        for id in [r.host, r.realm] {
+            if id.is_empty()
+                || id.len() > 255
+                || !id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+            {
+                return Err(Error::Peer);
+            }
+        }
+        if r.host.eq_ignore_ascii_case(policy.origin_host)
+            || r.host.eq_ignore_ascii_case(policy.hss_host)
+        {
+            return Err(Error::Peer);
+        }
+    }
     let (mut socket, peer) = timeout(DEADLINE, listener.accept())
         .await
         .map_err(|_| Error::Timeout)??;
@@ -248,8 +323,8 @@ pub async fn serve_one<B: Backend>(
     let ids = check_capabilities(
         &cer,
         true,
-        policy.origin_host,
-        policy.origin_realm,
+        relay.map(|r| r.host).unwrap_or(policy.origin_host),
+        relay.map(|r| r.realm).unwrap_or(policy.origin_realm),
         application,
     )?;
     write_frame(
@@ -263,14 +338,19 @@ pub async fn serve_one<B: Backend>(
         let Some(wire) = read_frame(&mut socket).await? else {
             return Ok(count);
         };
-        let decoded = crate::decode(&wire, policy)?;
+        let normalized = relay.map(|_| strip_relay(&wire, policy)).transpose()?;
+        let body = normalized
+            .as_ref()
+            .map(|b| b.as_slice())
+            .unwrap_or(wire.as_slice());
+        let decoded = crate::decode(body, policy)?;
         if decoded.header.application != application.id()
             || decoded.header.flags != 0xc0
             || !seen.insert(decoded.header.end_to_end)
         {
             return Err(Error::Peer);
         }
-        let answer = Zeroizing::new(crate::handle(&wire, policy, backend).await?);
+        let answer = Zeroizing::new(crate::handle(body, policy, backend).await?);
         write_frame(&mut socket, &answer).await?;
         count += 1;
     }
@@ -572,5 +652,129 @@ mod tests {
         let (result, ()) = tokio::join!(server, client);
         assert!(matches!(result, Err(Error::Framing)));
         assert_eq!(f.count.get(), 0);
+    }
+    #[tokio::test(flavor = "current_thread")]
+    async fn dra_to_hss_s6a_real_relay_socket() {
+        use diameter_router::{Peer, Route, Service};
+        let hss = bind_loopback().await.unwrap();
+        let hss_addr = hss.local_addr().unwrap();
+        let dra = diameter_router::bind_loopback().await.unwrap();
+        let dra_addr = dra.local_addr().unwrap();
+        let mut p = peer(Application::S6a);
+        p.origin_realm = "visited.invalid";
+        p.hss_realm = "home.invalid";
+        let relay = RelayPeer {
+            host: "dra.lab.invalid",
+            realm: "router.invalid",
+        };
+        let route = Route {
+            downstream: Peer {
+                host: p.origin_host,
+                realm: p.origin_realm,
+            },
+            router: Peer {
+                host: relay.host,
+                realm: relay.realm,
+            },
+            upstream: Peer {
+                host: p.hss_host,
+                realm: p.hss_realm,
+            },
+            endpoint: hss_addr,
+            service: Service::S6a,
+        };
+        let f = Fixture::new();
+        let hss_server = serve_relay_one(hss, &p, &relay, Application::S6a, &f);
+        let dra_server = diameter_router::serve_one(dra, &route);
+        let client = async {
+            let mut socket = TcpStream::connect(dra_addr).await.unwrap();
+            let cer = capabilities(
+                true,
+                (1, 2),
+                p.origin_host,
+                p.origin_realm,
+                Application::S6a,
+            )
+            .unwrap();
+            write_frame(&mut socket, &cer).await.unwrap();
+            let cea = read_frame(&mut socket).await.unwrap().unwrap();
+            assert_eq!(
+                check_capabilities(&cea, false, relay.host, relay.realm, Application::S6a).unwrap(),
+                (1, 2)
+            );
+            let raw = air(3);
+            let mut m = Message::parse(&raw).unwrap();
+            for a in &mut m.avps {
+                if a.vendor.is_none() && a.code == AVP_ORIGIN_REALM {
+                    a.data = p.origin_realm.as_bytes();
+                }
+                if a.vendor.is_none() && a.code == 283 {
+                    a.data = p.hss_realm.as_bytes();
+                }
+            }
+            write_frame(&mut socket, &m.encode().unwrap())
+                .await
+                .unwrap();
+            let reply = read_frame(&mut socket).await.unwrap().unwrap();
+            let a = Message::parse(&reply).unwrap();
+            assert_eq!(
+                (
+                    a.header.application,
+                    a.header.command,
+                    a.header.hop_by_hop,
+                    a.header.end_to_end
+                ),
+                (APP_S6A, 318, 3, 3)
+            );
+            assert!(a
+                .avps
+                .iter()
+                .any(|a| a.vendor == Some(VENDOR_3GPP) && a.code == 1413));
+            assert!(a.avps.iter().any(|a| a.vendor.is_none()
+                && a.code == AVP_ORIGIN_REALM
+                && a.data == p.hss_realm.as_bytes()));
+            socket.shutdown().await.unwrap();
+        };
+        let (hss_count, dra_count, ()) = tokio::join!(hss_server, dra_server, client);
+        assert_eq!(hss_count.unwrap(), 1);
+        assert_eq!(dra_count.unwrap(), 1);
+        assert_eq!(f.count.get(), 1);
+    }
+    #[tokio::test(flavor = "current_thread")]
+    async fn relay_record_cannot_bypass_direct_mode() {
+        let listener = bind_loopback().await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let p = peer(Application::S6a);
+        let f = Fixture::new();
+        let server = serve_one(listener, &p, Application::S6a, &f);
+        let client = async {
+            let mut s = TcpStream::connect(addr).await.unwrap();
+            handshake(&mut s, Application::S6a).await;
+            let raw = air(3);
+            let mut m = Message::parse(&raw).unwrap();
+            m.avps.push(avp(282, p.origin_host.as_bytes(), true));
+            write_frame(&mut s, &m.encode().unwrap()).await.unwrap();
+            s.shutdown().await.unwrap();
+        };
+        let (result, ()) = tokio::join!(server, client);
+        assert!(result.is_err());
+        assert_eq!(f.count.get(), 0);
+    }
+    #[test]
+    fn missing_wrong_duplicate_route_record_rejected() {
+        let p = peer(Application::S6a);
+        let raw = air(3);
+        let mut m = Message::parse(&raw).unwrap();
+        assert!(strip_relay(&raw, &p).is_err());
+        m.avps.push(avp(282, b"wrong.invalid", true));
+        assert!(strip_relay(&m.encode().unwrap(), &p).is_err());
+        m.avps.pop();
+        m.avps.push(avp(282, p.origin_host.as_bytes(), false));
+        assert!(strip_relay(&m.encode().unwrap(), &p).is_err());
+        m.avps.pop();
+        m.avps.push(avp(282, p.origin_host.as_bytes(), true));
+        assert!(strip_relay(&m.encode().unwrap(), &p).is_ok());
+        m.avps.push(avp(282, p.origin_host.as_bytes(), true));
+        assert!(strip_relay(&m.encode().unwrap(), &p).is_err());
     }
 }

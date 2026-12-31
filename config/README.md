@@ -48,3 +48,34 @@ is certified by these settings.
 The 999-71 alternate profile uses SCTP 127.0.0.1:39412, gNB 23 (32-bit), TAC 23, SST 2, AMF region 2/set 3/pointer 4/capacity 128. On 2026-12-31, UERANSIM v3.4.0 in a disposable Linux container with --network none reported “NG Setup procedure is successful”; exit 0. No external ports or RF.
 
 The three-digit test peers for 001-001 and 310-260 advertised different TBCD PLMN values than their YAML: expected 00 11 00 vs observed 00 01 10, and expected 13 00 62 vs observed 13 20 06 respectively. The server rejected both rather than changing its configured MNC or weakening validation. The independent APER vectors for three-digit PLMN and the in-process 001-001 registration plus actual HSS/CHF configured services passed. This is not evidence of independent three-digit NGAP interoperability.
+
+## Roaming and hosted MVNO lab configuration
+
+- `roaming-lab.json` describes synthetic partner PLMNs, realm, tenant,
+  inbound/outbound direction, allowed services and home-routed/local-breakout.
+  Validate with `cargo run -p icell-roaming-policy -- --config config/roaming-lab.json`.
+- `diameter-route-lab.json` explicitly sets one trusted synthetic route
+  (listener 3867, upstream HSS 3868). Check before opening any sockets:
+  `cargo run -p diameter-router --bin diameter_router_lab -- --config config/diameter-route-lab.json --check`.
+  Run without `--check` for a single bounded loopback connection.
+- `lab-roaming-hss.json` enables the explicit S6a relay policy; the direct
+  profile remains default. Use the HSS lab command with this file and
+  a dedicated local HSS database pre-provisioned with a synthetic subscriber.
+  The relay's CER identity, original peer identity and visited PLMN (different from home PLMN) are configured separately;
+  the one required Route-Record is checked. This is not transport authentication
+  for production; never expose the local test port to an operator.
+- The PostgreSQL MVNO administrator CLI supports tenant/operator and IMSI/DNN
+  binding configuration (see its README). The in-process tenant gate validates
+  the actual registry + HSS + charging and explicit roaming agreement.
+- TLS-only N32-c exchange uses trusted lab certificates and peer allowlists;
+  no N32-f or external SEPP links, S8/N9 tunnel or actual roaming attach is active.
+
+The [N32-C profile example](../crates/roaming-n32/profile.example.json) requires explicit DER lab CA, leaf, key and pinned peer certificate files. `cargo run -p icell-roaming-n32 -- --check path.json` validates the trusted route without a network call; `--exchange` may connect only to a configured numeric loopback peer with verified mTLS. No keys are shipped.
+
+The configured direct DRA-to-HSS test (2026-12-31) used actual
+`diameter_router_lab` 127.0.0.1:3867 and PostgreSQL-backed `hss_lab`
+127.0.0.1:3868; a separate synthetic Diameter client completed CER/CEA,
+AIR/AIA and ULR/ULA for home 001-01, visited 999-01. HSS SQN advanced and
+the visited MME association persisted. Both programs and the private test
+database exited, no external traffic. This is a lab S6a exchange, not an
+attached roaming UE or an operator commercial arrangement.

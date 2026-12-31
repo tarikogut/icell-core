@@ -1,0 +1,23 @@
+{
+  "policy_file": "../roaming-policy/sample.json",
+  "tenant": "host-mvno-a",
+  "direction": "outbound",
+  "home": {"mcc": "001", "mnc": "01"},
+  "visited": {"mcc": "999", "mnc": "01"},
+  "partner_realm": "partner-one.lab.invalid",
+  "local": {
+    "tenant": "host-mvno-a",
+    "plmn": {"mcc":"001","mnc":"01"},
+    "fqdn": "tenant-a.test",
+    "ca_der": "/tmp/icell-n32-lab/ca.der",
+    "leaf_der": "/tmp/icell-n32-lab/tenant-a.der",
+    "key_pkcs8_der": "/tmp/icell-n32-lab/tenant-a.key.der"
+  },
+  "partner": {
+    "realm": "partner-one.lab.invalid",
+    "plmn": {"mcc":"999","mnc":"01"},
+    "fqdn": "peer-one.test",
+    "address": "127.0.0.1:8443",
+    "leaf_pin_der": "/tmp/icell-n32-lab/peer-one.der"
+  }
+}

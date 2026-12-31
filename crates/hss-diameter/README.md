@@ -41,3 +41,13 @@ Frame buffers are zeroized on drop. No vector logging, no background daemon,
 no TLS, no cryptographic peer authentication, no durable replay protection:
 never deploy this endpoint on shared or untrusted machines or use it with real
 subscriber keys. In-memory duplicate rejection is connection-local only.
+
+`transport::serve_relay_one` is the separate synthetic one-hop relay mode.
+It requires a separately configured CER relay peer and exact original
+Origin-Host/Realm policy plus exactly one mandatory Route-Record identifying
+the original peer; it strips only that validated AVP, then invokes strict
+HSS processing. Direct mode still rejects route records. The real socket
+DRA→HSS S6a test exercises independent CER/CEA exchanges and original
+hop/end/session matching through AIR/AIA against a synthetic backend.
+No relay mode is enabled in the configured HSS binary by default. This
+does not authenticate either connection: production use remains unsupported.

@@ -18,6 +18,8 @@ Independent, from-zero Rust research workspace for a future 4G EPC / 5G SA / 6G 
 | S1AP | Independent golden aligned-PER setup envelope | No typed S1 setup or actual eNB interoperability |
 | HSS / S6a / Cx | PostgreSQL subscriber profiles, atomic SQN, EPS and IMS AKA vectors; AIR/AIA, ULR/ULA, UAR/UAA, MAR/MAA and SAR/SAA wire adapters; real Tokio TCP loopback CER/CEA and synthetic HSS requests | Restricted synthetic profile and trusted peer boundary; no authenticated production Diameter service or production subscriber credentials |
 | IMS/SIP | Bounded SIP parser and local REGISTER/INVITE/ACK state, IMS AKA vector backend | No complete IMS registration, RTP/media or VoLTE/VoNR call |
+| MVNO hosting | PostgreSQL host/tenant registry, disjoint IMSI ranges, DNN/serving PLMN allowlists and tenant-scoped HSS/charging gate; actual two-tenant database test | Trusted in-process admin/tenant capabilities; not a complete hosted MVNO OSS/BSS, commercial provisioning UI, RF or per-tenant core deployment |
+| Roaming policy and interconnect | Configured tenant/partner/home/visited PLMN/service grants with home-routed or LBO decision; loopback Diameter relay with route authorization; TLS-only N32-c mTLS/HTTP2 capability negotiation | No live roaming agreement, S8/N9 data tunnels, N32-f/PRINS, production DRA/DEA, real operator or UE roaming |
 | 6G | Research roadmap only | No implementation or standards-compliance claim |
 
 The independent peer proof is specifically **NG Setup** (SCTP establishment, response, successful gNB setup). In-process 5G registration and IPv4 user-plane tests are a different verification layer. Do not confuse these with an independent UE connecting, creating a PDU session or making a call.
@@ -47,6 +49,14 @@ Linux-only SCTP tests bind loopback; native macOS covers portable Rust tests. Th
 ## Charging architecture
 
 The independent iCell OCS and CHF are building blocks of our own BSS. The planned BSS uses a Rust backend, PostgreSQL and a React frontend. No proprietary charging or billing product is required. The local credit provider handles prepaid data/voice/event quota; Diameter Gy/Ro (4G and IMS charging) and 5G CHF/Nchf use public standard interfaces. See [OCS engine](crates/charging/README.md), [prepaid data](crates/prepaid-data/README.md), [Diameter credit control](crates/diameter-cc/README.md), and [CHF SBI](crates/chf-sbi/README.md) and [Nchf client](crates/nchf-client/README.md). PostgreSQL is the chosen persistent database. [Charging storage](crates/charging-pg/README.md) and [HSS storage](crates/hss-pg/README.md) use explicit SQL migrations, parameterized queries and Tokio PostgreSQL. The CHF executable supports opt-in local database provider; default remains intentionally synthetic. In-memory providers remain for reproducible isolated tests and are not persistent deployments. The cross-protocol integration test verifies CHF and Diameter share an actual PostgreSQL ledger, with a fresh connection replaying the last settlement without another debit. It is ignored by default: supply a newly created private disposable database explicitly. See each crate README. UDM/AUSF still uses its previous in-memory adapter; a complete durable UDR is not implemented.
+
+## MVNO and roaming lab
+
+- `config/roaming-lab.json` is a synthetic explicit partner agreement configuration. Validate with `cargo run -p icell-roaming-policy -- --config config/roaming-lab.json`. Tenant/home/visited PLMN, direction, partner realm, service and routing mode must match a configured grant.
+- [MVNO PostgreSQL registry](crates/mvno-pg/README.md) includes a local-only trusted admin CLI for operator/tenant/subscriber binding; isolated integration tests prove disjoint IMSI ownership, DNN/PLMN permissions and cross-tenant denial.
+- [Tenant-aware lab gate](crates/mvno-lab/README.md) joins the actual HSS and charging backends behind authenticated-context placeholder types; cross-tenant calls are denied at the gate, accounts and charging session IDs are tenant-scoped.
+- [Diameter routing](crates/diameter-router/README.md) implements bounded, allowlisted two-sided TCP routing and request/answer correlation. [N32-c SEPP](crates/sepp-lab/README.md) implements TLS-only capability exchange over verified mutual TLS and HTTP/2; [roaming N32](crates/roaming-n32/README.md) connects the agreement gate with the secure exchange.
+- These are isolated synthetic lab components. Neither a tenant id supplied by a request body nor loopback alone authenticates a real MVNO or operator. No live carrier interconnection, actual roaming user plane or production multitenancy is claimed.
 
 ## Next acceptance gates
 

@@ -1,0 +1,21 @@
+{
+  "tenants": [
+    {"id":"host-mvno-a", "local_plmns":[{"mcc":"001","mnc":"01"}]},
+    {"id":"host-mvno-b", "local_plmns":[{"mcc":"001","mnc":"01"}]}
+  ],
+  "partners": [
+    {"realm":"partner-one.lab.invalid", "plmns":[{"mcc":"999","mnc":"01"}]},
+    {"realm":"partner-two.lab.invalid", "plmns":[{"mcc":"999","mnc":"001"}]}
+  ],
+  "agreements": [
+    {"tenant":"host-mvno-a","direction":"outbound","home":{"mcc":"001","mnc":"01"},
+     "visited":{"mcc":"999","mnc":"01"},"partner_realm":"partner-one.lab.invalid",
+     "services":["S6a","Gy","Ro","N32","N9","S8"],"breakout":"home_routed"},
+    {"tenant":"host-mvno-a","direction":"inbound","home":{"mcc":"999","mnc":"001"},
+     "visited":{"mcc":"001","mnc":"01"},"partner_realm":"partner-two.lab.invalid",
+     "services":["S6a","Gy","Ro","N32"],"breakout":"local_breakout"},
+    {"tenant":"host-mvno-b","direction":"outbound","home":{"mcc":"001","mnc":"01"},
+     "visited":{"mcc":"999","mnc":"001"},"partner_realm":"partner-two.lab.invalid",
+     "services":["S6a"],"breakout":"home_routed"}
+  ]
+}
