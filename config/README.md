@@ -42,3 +42,9 @@ The NRF, CHF, HSS and OCS binaries bind their actual configured addresses.
 IMS SIP, AMF/SMF/UDM/AUSF/PCF SBI listeners remain planned. No live external
 operator, complete independent UE registration or production RF test
 is certified by these settings.
+
+## Independent configured NGAP result
+
+The 999-71 alternate profile uses SCTP 127.0.0.1:39412, gNB 23 (32-bit), TAC 23, SST 2, AMF region 2/set 3/pointer 4/capacity 128. On 2026-12-31, UERANSIM v3.4.0 in a disposable Linux container with --network none reported “NG Setup procedure is successful”; exit 0. No external ports or RF.
+
+The three-digit test peers for 001-001 and 310-260 advertised different TBCD PLMN values than their YAML: expected 00 11 00 vs observed 00 01 10, and expected 13 00 62 vs observed 13 20 06 respectively. The server rejected both rather than changing its configured MNC or weakening validation. The independent APER vectors for three-digit PLMN and the in-process 001-001 registration plus actual HSS/CHF configured services passed. This is not evidence of independent three-digit NGAP interoperability.
