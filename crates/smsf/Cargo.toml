@@ -1,0 +1,13 @@
+[package]
+name = "icell-smsf"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Bounded protected NAS SMSF and durable synthetic SMSC submission"
+[dependencies]
+icell-nas-security = { path = "../nas-security" }
+icell-smsc = { path = "../smsc" }
+icell-smpp = { path = "../smpp" }
+[dev-dependencies]
+tokio = { version = "1", features = ["rt","macros"] }
+tokio-postgres = "0.7.19"

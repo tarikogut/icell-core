@@ -583,10 +583,12 @@ dependencies = [
  "icell-identity",
  "icell-nas-accept",
  "icell-nas-header",
+ "icell-nas-security",
  "icell-nas-session",
  "icell-pfcp-session",
  "icell-session",
  "icell-smf-session",
+ "icell-ue-mobility",
  "icell-upf",
  "icell-upf-n3",
  "ran-codec",
@@ -677,6 +679,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "icell-charging-pg",
  "icell-mvno-pg",
  "serde",
  "serde_json",
@@ -833,6 +836,7 @@ name = "icell-ims-service"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "getrandom 0.2.17",
  "icell-aka",
  "icell-gtpu",
  "icell-hss-diameter",
@@ -1014,6 +1018,24 @@ name = "icell-nas-transport"
 version = "0.1.0"
 dependencies = [
  "icell-nas-header",
+]
+
+[[package]]
+name = "icell-native-credit"
+version = "0.1.0"
+dependencies = [
+ "icell-charging",
+ "icell-chf-sbi",
+ "icell-gtpu",
+ "icell-identity",
+ "icell-pcf",
+ "icell-pcf-client",
+ "icell-pfcp-session",
+ "icell-session",
+ "icell-upf",
+ "icell-usage-charging",
+ "tokio",
+ "tokio-postgres",
 ]
 
 [[package]]
@@ -1285,6 +1307,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "icell-sigtran"
+version = "0.1.0"
+dependencies = [
+ "ran-transport",
+]
+
+[[package]]
 name = "icell-sip-interconnect"
 version = "0.1.0"
 dependencies = [
@@ -1346,6 +1375,17 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "zeroize",
+]
+
+[[package]]
+name = "icell-smsf"
+version = "0.1.0"
+dependencies = [
+ "icell-nas-security",
+ "icell-smpp",
+ "icell-smsc",
+ "tokio",
+ "tokio-postgres",
 ]
 
 [[package]]

@@ -5,6 +5,7 @@ use ring::{aead, hkdf};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
+pub mod ipx;
 mod response;
 pub use response::{N32fReformattedRspMsg, ResponseChannel, ResponseData, ResponsePolicy};
 const MAX: usize = 32768;
@@ -181,7 +182,7 @@ pub struct RequestData {
 struct Metadata {
     n32f_context_id: String,
     message_id: String,
-    authorized_ipx_id: Option<String>,
+    authorized_ipx_id: String,
 }
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -325,6 +326,9 @@ impl Channel {
         Ok(())
     }
     pub fn seal(&mut self, input: RequestData) -> Result<Vec<u8>, Error> {
+        self.seal_authorized(input, "NULL")
+    }
+    fn seal_authorized(&mut self, input: RequestData, ipx: &str) -> Result<Vec<u8>, Error> {
         self.mode(Mode::Seal)?;
         if input.line != self.policy.line
             || input.headers.keys().ne(self.policy.headers.keys())
@@ -365,7 +369,7 @@ impl Channel {
             meta_data: Metadata {
                 n32f_context_id: hex(&self.context),
                 message_id: format!("{:016x}", self.seq),
-                authorized_ipx_id: None,
+                authorized_ipx_id: ipx.into(),
             },
             request_line: input.line,
             headers,
@@ -397,6 +401,9 @@ impl Channel {
         })
     }
     pub fn open(&mut self, wire: &[u8]) -> Result<RequestData, Error> {
+        self.open_authorized(wire, "NULL")
+    }
+    fn open_authorized(&mut self, wire: &[u8], ipx: &str) -> Result<RequestData, Error> {
         self.mode(Mode::Open)?;
         if wire.len() > MAX {
             return Err(Error::Invalid);
@@ -430,7 +437,7 @@ impl Channel {
             serde_json::from_slice(&decode(&j.aad)?).map_err(|_| Error::Invalid)?;
         if data.meta_data.n32f_context_id != hex(&self.context)
             || data.meta_data.message_id != format!("{:016x}", self.seq)
-            || data.meta_data.authorized_ipx_id.is_some()
+            || data.meta_data.authorized_ipx_id != ipx
             || data.request_line != self.policy.line
             || cipher.data_to_encrypt.is_empty()
             || cipher.data_to_encrypt.len() > 32

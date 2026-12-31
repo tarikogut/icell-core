@@ -6,6 +6,7 @@
 pub enum RanProtocol {
     Ngap,
     S1ap,
+    M3ua,
 }
 
 impl RanProtocol {
@@ -13,6 +14,7 @@ impl RanProtocol {
         match self {
             Self::Ngap => 60,
             Self::S1ap => 18,
+            Self::M3ua => 3,
         }
     }
 
@@ -20,6 +22,7 @@ impl RanProtocol {
         match self {
             Self::Ngap => 38412,
             Self::S1ap => 36412,
+            Self::M3ua => 2905,
         }
     }
 }

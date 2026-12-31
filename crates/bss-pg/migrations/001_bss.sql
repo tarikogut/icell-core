@@ -50,4 +50,11 @@ CREATE TABLE IF NOT EXISTS icell_bss.settlement (
  PRIMARY KEY(tenant,cdr), FOREIGN KEY(tenant,vendor) REFERENCES icell_bss.party(tenant,id),
  FOREIGN KEY(tenant,cdr) REFERENCES icell_bss.cdr(tenant,id)
 );
+CREATE TABLE IF NOT EXISTS icell_bss.topup (
+ tenant text NOT NULL, id text NOT NULL, customer text NOT NULL, iccid text NOT NULL,
+ account text NOT NULL REFERENCES icell_charging.account(subscriber),
+ amount bigint NOT NULL CHECK(amount>0), available_after numeric(20,0) NOT NULL CHECK(available_after>=0),
+ PRIMARY KEY(tenant,id), FOREIGN KEY(tenant,customer) REFERENCES icell_bss.party(tenant,id),
+ FOREIGN KEY(tenant,iccid) REFERENCES icell_bss.sim(tenant,iccid)
+);
 COMMIT;

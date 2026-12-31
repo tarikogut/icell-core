@@ -1,0 +1,21 @@
+[package]
+name = "icell-native-credit"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+[dependencies]
+icell-usage-charging={path="../usage-charging"}
+icell-charging={path="../charging"}
+icell-upf={path="../upf"}
+icell-pcf-client={path="../pcf-client"}
+icell-session={path="../session"}
+[dev-dependencies]
+icell-chf-sbi={path="../chf-sbi"}
+icell-pcf={path="../pcf"}
+icell-identity={path="../identity"}
+icell-gtpu={path="../gtpu"}
+icell-pfcp-session={path="../pfcp-session"}
+tokio={version="1",features=["macros","rt-multi-thread","net","time"]}
+
+tokio-postgres = "0.7"

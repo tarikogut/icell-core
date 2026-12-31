@@ -24,3 +24,5 @@ CREATE TABLE IF NOT EXISTS icell_smsc.receipts (
  attempts smallint NOT NULL,
  recorded_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
+
+ALTER TABLE icell_smsc.messages ADD COLUMN IF NOT EXISTS protocol_context bytea CHECK(protocol_context IS NULL OR octet_length(protocol_context) BETWEEN 1 AND 512);

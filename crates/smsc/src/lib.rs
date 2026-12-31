@@ -78,15 +78,31 @@ impl Repository {
         reference: &str,
         m: &ShortMessage,
     ) -> Result<i64, Error> {
-        if !atom(account, 15) || !atom(reference, 160) || icell_smpp::validate_message(m).is_err() {
+        self.enqueue_with_context(account, reference, m, None).await
+    }
+    /// Bind protocol transaction metadata to the durable submission in the
+    /// same transaction. A stable reference cannot be replayed with different
+    /// control fields (including across independent repository connections).
+    pub async fn enqueue_with_context(
+        &mut self,
+        account: &str,
+        reference: &str,
+        m: &ShortMessage,
+        protocol_context: Option<&[u8]>,
+    ) -> Result<i64, Error> {
+        if !atom(account, 15)
+            || !atom(reference, 160)
+            || icell_smpp::validate_message(m).is_err()
+            || protocol_context.is_some_and(|v| v.is_empty() || v.len() > 512)
+        {
             return Err(Error::Invalid);
         }
         let tx = db(self.client.transaction().await)?;
         db(tx
             .batch_execute("LOCK TABLE icell_smsc.messages IN SHARE ROW EXCLUSIVE MODE")
             .await)?;
-        if let Some(row)=db(tx.query_opt("SELECT id,source,destination,data_coding,payload FROM icell_smsc.messages WHERE account=$1 AND client_ref=$2",&[&account,&reference]).await)?{
-            if row.get::<_,String>(1)!=m.source||row.get::<_,String>(2)!=m.destination||row.get::<_,i16>(3)!=m.data_coding as i16||row.get::<_,Vec<u8>>(4)!=m.payload{return Err(Error::Conflict);}
+        if let Some(row)=db(tx.query_opt("SELECT id,source,destination,data_coding,payload,protocol_context FROM icell_smsc.messages WHERE account=$1 AND client_ref=$2",&[&account,&reference]).await)?{
+            if row.get::<_,String>(1)!=m.source||row.get::<_,String>(2)!=m.destination||row.get::<_,i16>(3)!=m.data_coding as i16||row.get::<_,Vec<u8>>(4)!=m.payload||row.get::<_,Option<Vec<u8>>>(5).as_deref()!=protocol_context{return Err(Error::Conflict);}
             let id=row.get(0);db(tx.commit().await)?;return Ok(id);
         }
         let count: i64 = db(tx
@@ -99,8 +115,8 @@ impl Repository {
         if count >= LIMIT {
             return Err(Error::Capacity);
         }
-        let id=db(tx.query_one("INSERT INTO icell_smsc.messages(account,client_ref,source,destination,data_coding,payload) VALUES($1,$2,$3,$4,$5,$6) RETURNING id",
-            &[&account,&reference,&m.source,&m.destination,&(m.data_coding as i16),&m.payload]).await)?.get(0);
+        let id=db(tx.query_one("INSERT INTO icell_smsc.messages(account,client_ref,source,destination,data_coding,payload,protocol_context) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id",
+            &[&account,&reference,&m.source,&m.destination,&(m.data_coding as i16),&m.payload,&protocol_context]).await)?.get(0);
         db(tx.commit().await)?;
         Ok(id)
     }

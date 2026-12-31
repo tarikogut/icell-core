@@ -43,6 +43,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?))?;
     let smf = icell_smf_service::Client::new(smf_addr, token)?;
     let mut amf = RemoteAmf::new(&config, subscribers, *k, *opc, sqn, smf)?;
+    if let Ok(pcscf) = std::env::var("ICELL_IMS_PCSCF_IPV4") {
+        if config.subscriber.dnn != "ims" {
+            return Err("P-CSCF requires the synthetic IMS DNN".into());
+        }
+        amf = amf.with_pcscf(pcscf.parse()?)?;
+    }
     let listener = Listener::bind(
         config.listen.amf_ngap,
         Config {

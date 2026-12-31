@@ -185,7 +185,7 @@ impl Service {
                 sst: cfg.sst,
                 sd: None,
             },
-            9,
+            if cfg.dnn == "ims" { 5 } else { 9 },
         )?;
         let mut policies = HashMap::new();
         for s in &cfg.subscribers {

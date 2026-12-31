@@ -396,6 +396,18 @@ impl Controller {
         }
     }
 
+    /// Transfer the exact active NAS security context after verified Registration
+    /// Complete; no key/COUNT reconstruction. This consumes the controller's
+    /// authenticated identity and security and cannot be repeated.
+    pub fn take_registered_context(&mut self) -> Option<(Supi, NasSecurity)> {
+        if self.registered_supi().is_none()
+            || !self.security.as_ref().is_some_and(NasSecurity::is_active)
+        {
+            return None;
+        }
+        Some((self.authenticated_supi.take()?, self.security.take()?))
+    }
+
     /// Accept a protected inner 5GMM message for an already registered context.
     /// The receiving procedure must still validate its message type and body.
     pub fn open_registered_nas(&mut self, packet: &[u8]) -> Result<Vec<u8>, Error> {

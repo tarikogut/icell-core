@@ -3,13 +3,16 @@
 #![forbid(unsafe_code)]
 pub mod association;
 pub mod client;
+mod local_usage;
 use association::{Association, Body};
 use icell_gtpu::{Direction, Extension, Kind, Packet, PDU_SESSION_CONTAINER};
 use icell_pfcp::{Header, Heartbeat, HeartbeatKind};
 use icell_pfcp_session as pfcp;
+pub use local_usage::{Limits, Usage};
+use local_usage::{Meter, Traffic};
 use serde::Deserialize;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fmt, io,
     net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket},
     sync::atomic::{AtomicBool, Ordering},
@@ -64,6 +67,9 @@ pub struct Config {
     pub max_transactions: usize,
     pub peer_timeout_ms: u64,
     pub recovery_timestamp: u32,
+    /// Optional process-lifetime local limits per authorized UE. Not PFCP QER/URR.
+    #[serde(default)]
+    pub local_limits: Vec<Limits>,
 }
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Counters {
@@ -84,6 +90,7 @@ pub struct Daemon {
     last_seen: Option<Instant>,
     setup_cache: Option<(Vec<u8>, Vec<u8>)>,
     counters: Counters,
+    meters: BTreeMap<Ipv4Addr, Meter>,
 }
 fn is_local(a: SocketAddrV4) -> bool {
     a.ip().is_loopback() && a.port() != 0
@@ -109,8 +116,24 @@ impl Daemon {
             || cfg.allowed_ue.contains(&cfg.dn_ipv4)
             || !(1000..=120_000).contains(&cfg.peer_timeout_ms)
             || cfg.allowed_ue.iter().any(|ip| !ip.is_private())
+            || cfg.allowed_ue.len() > 4096
+            || cfg.allowed_ue.iter().collect::<BTreeSet<_>>().len() != cfg.allowed_ue.len()
         {
             return Err(Error::Unauthorized);
+        }
+        let mut meters: BTreeMap<_, _> = cfg
+            .allowed_ue
+            .iter()
+            .copied()
+            .map(|ip| (ip, Meter::new(None)))
+            .collect();
+        let mut configured = BTreeSet::new();
+        for limits in &cfg.local_limits {
+            if !configured.insert(limits.ue) || !limits.valid() {
+                return Err(Error::Unauthorized);
+            }
+            let entry = meters.get_mut(&limits.ue).ok_or(Error::Unauthorized)?;
+            *entry = Meter::new(Some(*limits));
         }
         let n4 = UdpSocket::bind(cfg.n4_bind)?;
         let n3 = UdpSocket::bind(cfg.n3_bind)?;
@@ -133,6 +156,7 @@ impl Daemon {
             last_seen: None,
             setup_cache: None,
             counters: Counters::default(),
+            meters,
         })
     }
     fn table(
@@ -157,6 +181,12 @@ impl Daemon {
     }
     pub fn counters(&self) -> Counters {
         self.counters
+    }
+    pub fn usage(&self, ue: Ipv4Addr) -> Option<Usage> {
+        self.meters.get(&ue).map(Meter::usage)
+    }
+    pub fn usage_snapshot(&self) -> impl Iterator<Item = (Ipv4Addr, Usage)> + '_ {
+        self.meters.iter().map(|(&ip, meter)| (ip, meter.usage()))
     }
     pub fn session_count(&self) -> usize {
         self.state.len()
@@ -428,10 +458,17 @@ impl Daemon {
             work = true;
             match self.uplink(src, &buf[..n]) {
                 Ok(inner) => {
-                    if self.dn.send_to(&inner, self.cfg.dn_peer)? != inner.len() {
-                        return Err(Error::Wire);
+                    let (ue, _) = ipv4(&inner)?;
+                    let meter = self.meters.get_mut(&ue).ok_or(Error::State)?;
+                    if meter.admit(inner.len(), Instant::now()) {
+                        if self.dn.send_to(&inner, self.cfg.dn_peer)? != inner.len() {
+                            return Err(Error::Wire);
+                        }
+                        meter.sent(Traffic::Uplink, inner.len());
+                        self.counters.uplink = self.counters.uplink.saturating_add(1);
+                    } else {
+                        self.counters.rejected_data = self.counters.rejected_data.saturating_add(1);
                     }
-                    self.counters.uplink += 1;
                 }
                 Err(_) => {
                     self.counters.rejected_data += 1;
@@ -443,10 +480,17 @@ impl Daemon {
             work = true;
             match self.downlink(src, &buf[..n]) {
                 Ok(wire) => {
-                    if self.n3.send_to(&wire, self.cfg.ran_peer)? != wire.len() {
-                        return Err(Error::Wire);
+                    let (_, ue) = ipv4(&buf[..n])?;
+                    let meter = self.meters.get_mut(&ue).ok_or(Error::State)?;
+                    if meter.admit(n, Instant::now()) {
+                        if self.n3.send_to(&wire, self.cfg.ran_peer)? != wire.len() {
+                            return Err(Error::Wire);
+                        }
+                        meter.sent(Traffic::Downlink, n);
+                        self.counters.downlink = self.counters.downlink.saturating_add(1);
+                    } else {
+                        self.counters.rejected_data = self.counters.rejected_data.saturating_add(1);
                     }
-                    self.counters.downlink += 1;
                 }
                 Err(_) => {
                     self.counters.rejected_data += 1;

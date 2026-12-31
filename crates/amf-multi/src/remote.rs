@@ -96,6 +96,7 @@ pub struct RemoteAmf {
     contexts: BTreeMap<u32, Ue>,
     next_amf: u64,
     max_ues: usize,
+    pcscf: Option<Ipv4Addr>,
 }
 impl RemoteAmf {
     pub fn new(
@@ -153,7 +154,7 @@ impl RemoteAmf {
                 sst: n.sst,
                 sd: None,
             },
-            9,
+            if config.subscriber.dnn == "ims" { 5 } else { 9 },
         )?;
         for supi in subscribers {
             if policies.contains_key(&supi) {
@@ -195,7 +196,14 @@ impl RemoteAmf {
             contexts: BTreeMap::new(),
             next_amf: 1,
             max_ues,
+            pcscf: None,
         })
+    }
+    /// Explicit synthetic IMS-access address; not an IMS-VoPS advertisement.
+    pub fn with_pcscf(mut self, ip: Ipv4Addr) -> Result<Self> {
+        pco::Response::new(ip).map_err(|_| Error::Config)?;
+        self.pcscf = Some(ip);
+        Ok(self)
     }
     pub fn active_count(&self) -> usize {
         self.contexts
@@ -387,9 +395,18 @@ impl RemoteAmf {
                         return Err(Error::Correlation);
                     }
                     let pco = match options {
-                        Some(pco::Options::Request(r)) => pco::negotiate(r, &dnn, true, None)
-                            .map_err(|_| Error::State)?
-                            .map(pco::Options::Response),
+                        Some(pco::Options::Request(r)) => {
+                            let negotiated = pco::negotiate(r, &dnn, true, self.pcscf)
+                                .map_err(|_| Error::State)?;
+                            if dnn == "ims" {
+                                println!(
+                                    "IMS ePCO P-CSCF requested {} supplied {}",
+                                    r.pcscf_ipv4,
+                                    negotiated.is_some()
+                                );
+                            }
+                            negotiated.map(pco::Options::Response)
+                        }
                         None => None,
                         _ => return Err(Error::State),
                     };

@@ -181,6 +181,30 @@ async fn tenant_inventory_rating_invoice_and_settlement() {
         b.invoice(&center, "invoice2", "retail", "TRY").await,
         Err(Error::Denied)
     ));
+    fixture.execute("INSERT INTO icell_charging.account(subscriber,available,reserved,debited) VALUES('mvno:blue:001011234567890',10,0,0)",&[]).await.unwrap();
+    let retail = scope("blue", Role::Retail("retail".into()));
+    assert_eq!(
+        b.balance(&retail, "retail", sim).await.unwrap().available,
+        10
+    );
+    assert!(matches!(
+        b.balance(&other, "retail", sim).await,
+        Err(Error::Denied)
+    ));
+    assert!(matches!(
+        b.topup(&retail, "top1", "retail", sim, 25).await,
+        Err(Error::Denied)
+    ));
+    assert_eq!(b.topup(&op, "top1", "retail", sim, 25).await.unwrap(), 35);
+    assert_eq!(b.topup(&op, "top1", "retail", sim, 25).await.unwrap(), 35);
+    assert!(matches!(
+        b.topup(&op, "top1", "retail", sim, 26).await,
+        Err(Error::Conflict)
+    ));
+    assert_eq!(
+        b.balance(&dealer, "retail", sim).await.unwrap().available,
+        35
+    );
     let row = fixture
         .query_one(
             "SELECT SUM(amount)::bigint,COUNT(*) FROM icell_bss.settlement WHERE tenant='blue'",

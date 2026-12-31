@@ -117,6 +117,25 @@ async fn customer_allowed<C: GenericClient>(db: &C, scope: &Scope, id: &str) -> 
         _ => Err(Error::Denied),
     }
 }
+async fn charging_account<C: GenericClient>(
+    db: &C,
+    s: &Scope,
+    customer: &str,
+    iccid: &str,
+) -> Result<String> {
+    customer_allowed(db, s, customer).await?;
+    if !digits(iccid, 19, 20) {
+        return Err(Error::Invalid);
+    }
+    let row=db.query_opt("SELECT m.charging_account FROM icell_bss.sim s JOIN icell_mvno.subscriber m ON s.tenant=m.tenant_id AND s.imsi=m.imsi WHERE s.tenant=$1 AND s.holder=$2 AND s.iccid=$3",&[&s.tenant(),&customer,&iccid]).await?.ok_or(Error::Denied)?;
+    Ok(row.get(0))
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreditBalance {
+    pub available: u64,
+    pub reserved: u64,
+    pub debited: u64,
+}
 pub struct Bss {
     db: Client,
 }
@@ -144,6 +163,7 @@ impl Bss {
     }
     pub async fn migrate(&self) -> Result<()> {
         self.db.batch_execute(icell_mvno_pg::MIGRATION).await?;
+        self.db.batch_execute(icell_charging_pg::MIGRATION).await?;
         self.db.batch_execute(MIGRATION).await?;
         Ok(())
     }
@@ -239,6 +259,55 @@ impl Bss {
                 assigned: r.get(2),
             })
             .collect())
+    }
+    /// Read the tenant's assigned SIM charging identity, never a caller-supplied account.
+    pub async fn balance(&self, s: &Scope, customer: &str, iccid: &str) -> Result<CreditBalance> {
+        let account = charging_account(&self.db, s, customer, iccid).await?;
+        let r=self.db.query_opt("SELECT available::text,reserved::text,debited::text FROM icell_charging.account WHERE subscriber=$1",&[&account]).await?.ok_or(Error::Missing)?;
+        let parse = |i: usize| {
+            r.get::<_, String>(i)
+                .parse::<u64>()
+                .map_err(|_| Error::Invalid)
+        };
+        Ok(CreditBalance {
+            available: parse(0)?,
+            reserved: parse(1)?,
+            debited: parse(2)?,
+        })
+    }
+    /// Explicit synthetic credit adjustment by an authenticated tenant operator.
+    /// No collection, payment card, monetary deposit or actual funds transfer.
+    pub async fn topup(
+        &mut self,
+        s: &Scope,
+        id: &str,
+        customer: &str,
+        iccid: &str,
+        amount: i64,
+    ) -> Result<u64> {
+        s.operator()?;
+        ids(&[id])?;
+        if amount <= 0 {
+            return Err(Error::Invalid);
+        }
+        let tx = self.db.transaction().await?;
+        let account = charging_account(&tx, s, customer, iccid).await?;
+        let tenant = s.tenant();
+        tx.query_one(
+            "SELECT tenant_id FROM icell_mvno.tenant WHERE tenant_id=$1 FOR UPDATE",
+            &[&tenant],
+        )
+        .await?;
+        if let Some(row)=tx.query_opt("SELECT customer,iccid,account,amount,available_after::text FROM icell_bss.topup WHERE tenant=$1 AND id=$2",&[&tenant,&id]).await?{
+            if row.get::<_,String>(0)!=customer||row.get::<_,String>(1)!=iccid||row.get::<_,String>(2)!=account||row.get::<_,i64>(3)!=amount{return Err(Error::Conflict);}
+            let after=row.get::<_,String>(4).parse().map_err(|_|Error::Invalid)?;tx.commit().await?;return Ok(after);
+        }
+        let r=tx.query_opt("UPDATE icell_charging.account SET available=available+$2::bigint WHERE subscriber=$1 AND available+reserved+debited+$2::bigint<=18446744073709551615 RETURNING available::text",&[&account,&amount]).await?.ok_or(Error::Missing)?;
+        let after: String = r.get(0);
+        let result = after.parse().map_err(|_| Error::Invalid)?;
+        tx.execute("INSERT INTO icell_bss.topup(tenant,id,customer,iccid,account,amount,available_after) VALUES($1,$2,$3,$4,$5,$6,$7::text::numeric)",&[&tenant,&id,&customer,&iccid,&account,&amount,&after]).await?;
+        tx.commit().await?;
+        Ok(result)
     }
     pub async fn rate(
         &self,

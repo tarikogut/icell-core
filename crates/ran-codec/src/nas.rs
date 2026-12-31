@@ -147,7 +147,7 @@ fn ie(id: u16, c: Criticality, value: Vec<u8>) -> Ie {
 
 // X.691 large fully constrained whole numbers use a minimal octet count
 // (constrained to 1..maximum width), followed by aligned magnitude octets.
-fn encode_id(value: u64, max_octets: usize) -> Result<Vec<u8>, Error> {
+pub(super) fn encode_id(value: u64, max_octets: usize) -> Result<Vec<u8>, Error> {
     if value >= (1u64 << (8 * max_octets)) {
         return Err(Error::Limit);
     }
@@ -159,7 +159,7 @@ fn encode_id(value: u64, max_octets: usize) -> Result<Vec<u8>, Error> {
     result.extend(&bytes[start..]);
     Ok(result)
 }
-fn decode_id(bytes: &[u8], max_octets: usize) -> Result<u64, Error> {
+pub(super) fn decode_id(bytes: &[u8], max_octets: usize) -> Result<u64, Error> {
     if bytes.len() < 2 {
         return Err(Error::InvalidAper);
     }
@@ -265,6 +265,41 @@ pub fn decode_initial_ue_message(bytes: &[u8]) -> Result<InitialUeMessage, Error
         cause: decode_rrc(get(&ies, RRC_CAUSE)?)?,
         ue_context_requested: context,
     })
+}
+/// InitialUEMessage after idle paging. Only this decoder accepts optional
+/// reject-criticality 5G-S-TMSI IE and correlates it with authenticated NAS.
+pub fn decode_initial_mobility_message(
+    bytes: &[u8],
+) -> Result<(InitialUeMessage, Option<[u8; 6]>), Error> {
+    let Pdu::Initiating(message) = decode_pdu(bytes)? else {
+        return Err(Error::Unsupported);
+    };
+    if message.procedure != INITIAL_UE_MESSAGE || message.criticality != Criticality::Ignore {
+        return Err(Error::Unsupported);
+    }
+    let v = &message.value;
+    if v.len() < 3 || v[0] != 0 || u16::from_be_bytes([v[1], v[2]]) > 32 {
+        return Err(Error::Limit);
+    }
+    let mut body: Body = decode_exact(&v[1..])?;
+    let mut stmsi = None;
+    if let Some(i) = body.ies.iter().position(|ie| ie.id == 26) {
+        let ie = body.ies.remove(i);
+        if ie.criticality != Criticality::Reject || body.ies.iter().any(|ie| ie.id == 26) {
+            return Err(Error::Unsupported);
+        }
+        let p = ie.value.as_ref();
+        if p.len() != 7 || p[0] & 0xc0 != 0 || p[2] & 0x3f != 0 {
+            return Err(Error::InvalidAper);
+        }
+        let prefix = (u16::from(p[0]) << 10) | (u16::from(p[1]) << 2) | u16::from(p[2] >> 6);
+        let mut out = [0; 6];
+        out[..2].copy_from_slice(&prefix.to_be_bytes());
+        out[2..].copy_from_slice(&p[3..]);
+        stmsi = Some(out);
+    }
+    let plain = encode_ies(INITIAL_UE_MESSAGE, body.ies, INITIAL_REQUIRED)?;
+    Ok((decode_initial_ue_message(&plain)?, stmsi))
 }
 pub fn encode_initial_ue_message(message: &InitialUeMessage) -> Result<Vec<u8>, Error> {
     let mut ies = vec![

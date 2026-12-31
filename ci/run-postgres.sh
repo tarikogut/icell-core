@@ -31,7 +31,7 @@ trap 'exit 143' TERM
 "$PG_BINDIR/initdb" -D "$data" --auth-local=trust --auth-host=reject --no-locale -E UTF8 -U "$USER" >"$work/init.log" 2>&1
 started=1
 "$PG_BINDIR/pg_ctl" -D "$data" -l "$work/postgres.log" -o "-c listen_addresses='' -c unix_socket_directories='$sock' -c unix_socket_permissions=0700 -p $port" -w start >/dev/null
-for db in icell_hss_test icell_hss_wire_test icell_charging_test icell_chf_test icell_interop_test icell_mvno_test icell_mvno_gate_test icell_5g_auth_test icell_smsc_test icell_bss_test icell_rcs_test icell_usage_test; do
+for db in icell_hss_test icell_hss_wire_test icell_charging_test icell_chf_test icell_interop_test icell_mvno_test icell_mvno_gate_test icell_5g_auth_test icell_smsc_test icell_bss_test icell_rcs_test icell_usage_test icell_native_test icell_smsf_test; do
   "$PG_BINDIR/createdb" -h "$sock" -p "$port" -U "$USER" "$db"
 done
 dsn(){ printf 'host=%s port=%s user=%s dbname=%s' "$sock" "$port" "$USER" "$1"; }
@@ -40,6 +40,8 @@ export ICELL_SMSC_TEST_PG_URL="$(dsn icell_smsc_test)"
 export ICELL_BSS_TEST_DSN="$(dsn icell_bss_test)"
 export ICELL_RCS_TEST_PG_URL="$(dsn icell_rcs_test)"
 export ICELL_USAGE_TEST_PG="$(dsn icell_usage_test)"
+export ICELL_NATIVE_TEST_PG="$(dsn icell_native_test)"
+export ICELL_SMSF_TEST_PG_URL="$(dsn icell_smsf_test)"
 export ICELL_HSS_TEST_PG_SOCKET="$sock"
 export ICELL_HSS_TEST_PG_PORT="$port"
 export ICELL_HSS_WIRE_TEST_DSN="$(dsn icell_hss_wire_test)"
@@ -59,7 +61,7 @@ set -e
 # Only cargo test result counters; no raw SQL, credentials, NAS or wire dumps.
 grep -E '^test result: (ok|FAILED)\. [0-9]+ passed; [0-9]+ failed; [0-9]+ ignored; [0-9]+ measured; [0-9]+ filtered out;' "$work/tests.log" || true
 # Require each explicitly known opt-in proof, not an empty ignored-test run.
-for name in postgres_concurrency_and_profiles postgres_wire_end_to_end real_postgres_h2_charging_integration shared_database_chf_and_diameter_no_double_spend postgres_mvno_hss_charging_end_to_end postgres_hss_aka_register_on_actual_udp durability_concurrency_and_engine_parity tenant_isolation_and_roaming_policy postgres_sbi_restart_and_scope smpp_to_queue_durable_retry_and_final_receipt expired_lease_and_maximum_attempts_fail_closed tenant_inventory_rating_invoice_and_settlement real_msrp_transport_and_durable_imdn_ledger pg_restart_repeat; do
+for name in postgres_concurrency_and_profiles postgres_wire_end_to_end real_postgres_h2_charging_integration shared_database_chf_and_diameter_no_double_spend postgres_mvno_hss_charging_end_to_end postgres_hss_aka_register_on_actual_udp durability_concurrency_and_engine_parity tenant_isolation_and_roaming_policy postgres_sbi_restart_and_scope smpp_to_queue_durable_retry_and_final_receipt expired_lease_and_maximum_attempts_fail_closed tenant_inventory_rating_invoice_and_settlement real_msrp_transport_and_durable_imdn_ledger pg_restart_repeat actual_native_pg protected_nas_durable_sms; do
   if grep -E "^test .*::$name \.\.\. ok$|^test $name \.\.\. ok$" "$work/tests.log" >/dev/null; then
     printf 'PASS %s\n' "$name"
   else

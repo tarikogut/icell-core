@@ -359,6 +359,19 @@ impl Registry {
         if !c.sessions.contains(&psi) {
             return Err(Error::Denied);
         }
+        self.page_internal(id, now)
+    }
+    /// Trusted network-originated signalling-only paging, no PDU sessions.
+    /// Never claims or activates data-plane resources.
+    pub fn page_signalling(&mut self, id: u64, now: Instant) -> Result<Action, Error> {
+        let c = self.ctx.get(&id).ok_or(Error::Unknown)?;
+        if !c.sessions.is_empty() {
+            return Err(Error::Denied);
+        }
+        self.page_internal(id, now)
+    }
+    fn page_internal(&mut self, id: u64, now: Instant) -> Result<Action, Error> {
+        let c = self.ctx.get(&id).ok_or(Error::Unknown)?;
         let (attempt, old_tx) = match c.phase {
             Phase::Idle => (1, None),
             Phase::Paging(tx, a, end) if now >= end && a < MAX_PAGE_ATTEMPTS => (a + 1, Some(tx)),
@@ -409,8 +422,8 @@ impl Registry {
             return Err(Error::Security);
         }
         let id = match clear.get(2) {
-            Some(0x4c) if clear.len() == 13 && clear[4..7] == [0, 7, 0xf4] => {
-                let st = Stmsi(clear[7..].try_into().map_err(|_| Error::Invalid)?);
+            Some(0x4c) if matches!(clear.len(), 13 | 33) && clear[4..7] == [0, 7, 0xf4] => {
+                let st = Stmsi(clear[7..13].try_into().map_err(|_| Error::Invalid)?);
                 self.ctx
                     .iter()
                     .find(|(_, c)| Stmsi::from_guti(&c.guti) == st)
@@ -442,11 +455,15 @@ impl Registry {
                 .map_err(|_| Error::Security)?,
         );
         let procedure = if plain[2] == 0x4c {
-            if plain[3] >> 4 != c.ksi || plain[3] & 15 > 2 {
+            if plain[3] & 15 != c.ksi || plain[3] >> 4 > 2 {
                 return Err(Error::Denied);
             }
-            let service = plain[3] & 15;
-            if service == 2 && !paging || tai != c.tai {
+            let service = plain[3] >> 4;
+            if service == 2 && !paging
+                || service == 1 && c.sessions.is_empty()
+                || tai != c.tai
+                || packet.len() == 40 && !c.sessions.is_empty()
+            {
                 return Err(Error::Denied);
             }
             Procedure::Service
@@ -688,7 +705,7 @@ mod tests {
         assert_eq!(r.state(b.amf_ue_id), Some(State::Idle));
     }
     fn service(ue: &mut NasSecurity, guti: &Guti, service: u8) -> Vec<u8> {
-        let mut p = vec![0x7e, 0, 0x4c, service, 0, 7, 0xf4];
+        let mut p = vec![0x7e, 0, 0x4c, service << 4, 0, 7, 0xf4];
         p.extend(Stmsi::from_guti(guti).encode());
         ue.protect_initial_mobility(&p).unwrap()
     }
@@ -826,7 +843,7 @@ mod tests {
         let (mut r, b, mut ue, t, t2, a2, guti) = setup();
         let now = Instant::now();
         release(&mut r, b, now);
-        let mut p = vec![0x7e, 0, 0x4c, 2, 0, 7, 0xf4];
+        let mut p = vec![0x7e, 0, 0x4c, 0x20, 0, 7, 0xf4];
         p.extend(Stmsi::from_guti(&guti).encode());
         assert!(r.resume(a2, 2, 1, t, &p, now).is_err());
         let pkt = ue.protect_initial_mobility(&p).unwrap();

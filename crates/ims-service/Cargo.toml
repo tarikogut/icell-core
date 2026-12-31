@@ -6,6 +6,7 @@ license = "Apache-2.0"
 publish = false
 
 [dependencies]
+getrandom = "0.2"
 ims-sip = { path = "../ims-sip" }
 icell-hss-diameter = { path = "../hss-diameter" }
 icell-aka = { path = "../aka" }

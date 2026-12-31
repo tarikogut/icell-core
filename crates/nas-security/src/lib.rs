@@ -314,6 +314,27 @@ impl NasSecurity {
         check_initial_mobility(plain)?;
         self.protect_frame(plain, 1, false)
     }
+    /// UE-side bounded signalling Service Request with encrypted zero-valued
+    /// PDU-session-status container (TS24.501 4.4.6). No optional data bits.
+    pub fn protect_initial_service_zero_status(&mut self, plain: &[u8]) -> Result<Vec<u8>, Error> {
+        if !self.is_active() || self.role != Role::Ue || plain.get(2) != Some(&0x4c) {
+            return Err(Error::InvalidSecurityState);
+        }
+        check_initial_mobility(plain)?;
+        let mut inner = Zeroizing::new(plain.to_vec());
+        inner.extend([0x50, 2, 0, 0]);
+        nea2(
+            &self.keys.knas_enc,
+            self.tx_next,
+            self.access as u8,
+            self.role.transmit(),
+            &mut inner,
+        )?;
+        let mut outer = plain.to_vec();
+        outer.extend([0x71, 0, 17]);
+        outer.extend_from_slice(&inner);
+        self.protect_frame(&outer, 1, false)
+    }
     /// AMF verifies type 1 initial mobility NAS against existing COUNT/key.
     /// This is distinct from normal type 2; no downgrade fallback.
     pub fn unprotect_initial_mobility(&mut self, packet: &[u8]) -> Result<Vec<u8>, Error> {
@@ -321,10 +342,36 @@ impl NasSecurity {
             return Err(Error::InvalidSecurityState);
         }
         let mut p = self.unprotect_frame(packet, 1, false)?;
-        if let Err(e) = check_initial_mobility(&p) {
+        if check_initial_mobility(&p).is_ok() {
+            return Ok(p);
+        }
+        // TS24.501 4.4.6 initial NAS with encrypted message container. For
+        // signalling-only paging admit precisely a full Service Request with
+        // identical clear fields and PDU-session-status bitmap all zero.
+        let check = (|| {
+            if p.len() != 33 || p.get(2) != Some(&0x4c) || p[13..16] != [0x71, 0, 17] {
+                return Err(Error::InvalidFrame);
+            }
+            check_initial_mobility(&p[..13])?;
+            let mut inner = Zeroizing::new(p[16..].to_vec());
+            nea2(
+                &self.keys.knas_enc,
+                self.rx_next - 1,
+                self.access as u8,
+                self.role.receive(),
+                &mut inner,
+            )?;
+            if inner[..13] != p[..13] || inner[13..] != [0x50, 2, 0, 0] {
+                return Err(Error::InvalidFrame);
+            }
+            Ok(())
+        })();
+        if let Err(e) = check {
             p.zeroize();
             return Err(e);
         }
+        p[13..].zeroize();
+        p.truncate(13);
         Ok(p)
     }
     fn protect_frame(
@@ -437,8 +484,8 @@ fn check_initial_mobility(plain: &[u8]) -> Result<(), Error> {
         0x4c if plain.len() == 13
             && plain[4..6] == [0, 7]
             && plain[6] == 0xf4
-            && plain[3] >> 4 < 7
-            && plain[3] & 15 <= 2 =>
+            && plain[3] & 15 < 7
+            && plain[3] >> 4 <= 2 =>
         {
             Ok(())
         }
@@ -487,6 +534,30 @@ mod tests {
     fn hex<const N: usize>(s: &str) -> [u8; N] {
         assert_eq!(s.len(), N * 2);
         std::array::from_fn(|i| u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).unwrap())
+    }
+    #[test]
+    fn initial_service_container_integrity_cipher_and_replay() {
+        let mut ue = NasSecurity::new(
+            derive_nas_keys(&[0x55; 32], 2, 2).unwrap(),
+            Access::ThreeGpp,
+            Role::Ue,
+        );
+        let mut amf = NasSecurity::new(
+            derive_nas_keys(&[0x55; 32], 2, 2).unwrap(),
+            Access::ThreeGpp,
+            Role::Amf,
+        );
+        let p = [0x7e, 0, 0x4c, 0x26, 0, 7, 0xf4, 0, 0x83, 0, 0, 0, 7];
+        let packet = ue.protect_initial_service_zero_status(&p).unwrap();
+        assert_eq!(packet.len(), 40);
+        assert_ne!(&packet[23..], &p);
+        let mut bad = packet.clone();
+        bad[39] ^= 1;
+        assert!(amf.unprotect_initial_mobility(&bad).is_err());
+        assert_eq!(amf.rx_count(), 0);
+        assert_eq!(amf.unprotect_initial_mobility(&packet).unwrap(), p);
+        assert!(amf.unprotect_initial_mobility(&packet).is_err());
+        assert!(amf.protect_initial_service_zero_status(&p).is_err());
     }
     #[test]
     fn kdf_independent_python_reference() {

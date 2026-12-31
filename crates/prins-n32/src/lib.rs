@@ -23,7 +23,10 @@ use std::{
     collections::BTreeMap,
     convert::Infallible,
     net::SocketAddr,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     time::{Duration, Instant},
 };
 use tokio::{
@@ -34,6 +37,7 @@ use tokio::{
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 pub const CAP: &str = "/n32c-handshake/v1/exchange-capability";
 pub const PARAMS: &str = "/n32c-handshake/v1/exchange-params";
+pub const TERMINATE: &str = "/n32c-handshake/v1/n32f-terminate";
 pub const PROCESS: &str = "/n32f-forward/v1/n32f-process";
 const DEADLINE: Duration = Duration::from_secs(5);
 const MAX: usize = 32768;
@@ -337,11 +341,35 @@ async fn accept(
     }
     Ok(tls)
 }
+struct Lifecycle {
+    local: [u8; 8],
+    remote: [u8; 8],
+    issued: Instant,
+    closed: AtomicBool,
+    drain: tokio::sync::RwLock<()>,
+}
+impl Lifecycle {
+    fn check(&self, poisoned: bool) -> Result<(), Error> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err(Error::Expired);
+        }
+        fresh(self.issued, poisoned)
+    }
+    async fn close(&self) {
+        self.closed.store(true, Ordering::Release);
+        let _drain = self.drain.write().await;
+    }
+}
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ContextInfo {
+    n32f_context_id: String,
+}
 pub struct Outgoing {
     pair: Pair,
     tx: Channel,
     rx: ResponseChannel,
-    issued: Instant,
+    life: Arc<Lifecycle>,
     poisoned: bool,
 }
 pub struct IncomingRelay {
@@ -351,7 +379,7 @@ struct IncomingState {
     pair: Pair,
     rx: Channel,
     tx: ResponseChannel,
-    issued: Instant,
+    life: Arc<Lifecycle>,
     poisoned: bool,
 }
 pub struct Negotiated {
@@ -385,6 +413,13 @@ fn channels(
             Direction::ReverseResponse,
         )
     };
+    let life = Arc::new(Lifecycle {
+        local,
+        remote,
+        issued: Instant::now(),
+        closed: AtomicBool::new(false),
+        drain: tokio::sync::RwLock::new(()),
+    });
     let outgoing = Outgoing {
         pair: pair.clone(),
         tx: master
@@ -393,7 +428,7 @@ fn channels(
         rx: master
             .response_channel(local, rs, p.receive_response)
             .map_err(|_| Error::Crypto)?,
-        issued: Instant::now(),
+        life: life.clone(),
         poisoned: false,
     };
     let incoming = IncomingRelay {
@@ -405,7 +440,7 @@ fn channels(
             tx: master
                 .response_channel(remote, ss, p.send_response)
                 .map_err(|_| Error::Crypto)?,
-            issued: Instant::now(),
+            life,
             poisoned: false,
         })),
     };
@@ -619,7 +654,9 @@ impl Outgoing {
         m: TlsMaterial,
         request: RequestData,
     ) -> Result<ResponseData, Error> {
-        fresh(self.issued, self.poisoned)?;
+        let life = self.life.clone();
+        let _active = life.drain.read().await;
+        life.check(self.poisoned)?;
         local(addr)?;
         let id = self.tx.next_message_id().map_err(|_| Error::Crypto)?;
         let wire = self.tx.seal(request).map_err(|_| Error::Crypto)?;
@@ -628,6 +665,74 @@ impl Outgoing {
         let response = self.rx.open(&id, &rsp).map_err(|_| Error::Crypto)?;
         self.poisoned = false;
         Ok(response)
+    }
+}
+impl Outgoing {
+    /// Explicit N32-c termination. Stop new local traffic immediately, drain
+    /// local in-flight exchanges, then request peer context teardown over a
+    /// new authenticated N32-c connection. Failure leaves local context closed.
+    pub async fn terminate(&mut self, addr: SocketAddr, m: TlsMaterial) -> Result<(), Error> {
+        self.life.close().await;
+        let tls = connect(&self.pair, addr, m).await?;
+        let (mut sender, driver) = handshake_h2(tls).await?;
+        let result = post(
+            &mut sender,
+            &self.pair.peer.fqdn,
+            TERMINATE,
+            serde_json::to_vec(&ContextInfo {
+                n32f_context_id: hex(self.life.remote),
+            })
+            .unwrap(),
+        )
+        .await;
+        drop(sender);
+        driver.abort();
+        let response: ContextInfo =
+            serde_json::from_slice(&result?).map_err(|_| Error::Protocol)?;
+        if parse_id(&response.n32f_context_id)? != self.life.local {
+            return Err(Error::Negotiation);
+        }
+        Ok(())
+    }
+}
+impl IncomingRelay {
+    /// Authentic peer and exact negotiated receiver context only. Repeat of
+    /// the same termination is idempotent to permit retry after lost reply.
+    pub async fn terminate_one(&mut self, l: &TcpListener, m: TlsMaterial) -> Result<(), Error> {
+        let (pair, life) = {
+            let i = self.inner.lock().await;
+            (i.pair.clone(), i.life.clone())
+        };
+        let tls = accept(&pair, l, m).await?;
+        let done = Arc::new(Notify::new());
+        let completion = done.clone();
+        let mut builder = sh2::Builder::new(TokioExecutor::new());
+        builder.max_concurrent_streams(1).max_header_list_size(8192);
+        let conn = builder.serve_connection(
+            TokioIo::new(tls),
+            service_fn(move |req| {
+                let (done, life) = (done.clone(), life.clone());
+                async move {
+                    let reply = match read(req, TERMINATE).await {
+                        Ok(wire) => match serde_json::from_slice::<ContextInfo>(&wire) {
+                            Ok(info) if parse_id(&info.n32f_context_id) == Ok(life.local) => {
+                                life.close().await;
+                                good(&ContextInfo {
+                                    n32f_context_id: hex(life.remote),
+                                })
+                            }
+                            _ => bad(StatusCode::FORBIDDEN),
+                        },
+                        Err(_) => bad(StatusCode::BAD_REQUEST),
+                    };
+                    done.notify_one();
+                    Ok::<_, Infallible>(reply)
+                }
+            }),
+        );
+        tokio::pin!(conn);
+        timeout(DEADLINE*3,async{tokio::select!{_=&mut conn=>{},_=completion.notified()=>{conn.as_mut().graceful_shutdown();let _=conn.await;}}}).await.map_err(|_|Error::Timeout)?;
+        Ok(())
     }
 }
 /// A fixed, numeric loopback NF socket; request URI is authenticated by the JWE
@@ -720,7 +825,7 @@ impl IncomingRelay {
     ) -> Result<(), Error> {
         let pair = {
             let inner = self.inner.lock().await;
-            fresh(inner.issued, inner.poisoned)?;
+            inner.life.check(inner.poisoned)?;
             inner.pair.clone()
         };
         local(nf)?;
@@ -741,7 +846,9 @@ impl IncomingRelay {
                         Ok(wire) => {
                             let mut this = s.lock().await;
                             let result = async {
-                                fresh(this.issued, this.poisoned)?;
+                                let life = this.life.clone();
+                                let _active = life.drain.read().await;
+                                life.check(this.poisoned)?;
                                 let id = this.rx.next_message_id().map_err(|_| Error::Crypto)?;
                                 let request = this.rx.open(&wire).map_err(|_| Error::Crypto)?;
                                 this.poisoned = true;
@@ -991,6 +1098,133 @@ mod tests {
         assert_eq!(countb.load(Ordering::SeqCst), 2);
         ra.abort();
         rb.abort();
+    }
+    #[tokio::test]
+    async fn real_context_termination_and_renegotiation_rejects_old_ciphertext() {
+        let (a, ma, b, mb) = materials();
+        let pa = Pair {
+            local: a.clone(),
+            peer: b.clone(),
+        };
+        let pb = Pair { local: b, peer: a };
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        let task = tokio::spawn(negotiate_server(
+            l,
+            pb.clone(),
+            copy(&mb),
+            policies("nf-a.test", "nf-b.test"),
+        ));
+        let mut na = negotiate_client(
+            addr,
+            pa.clone(),
+            copy(&ma),
+            policies("nf-b.test", "nf-a.test"),
+        )
+        .await
+        .unwrap();
+        let mut nb = task.await.unwrap().unwrap();
+        let old = na.outgoing.tx.seal(request("nf-b.test")).unwrap();
+        let (nfaddr, count, task) = nf("nf-b.test").await;
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        let bad = async {
+            let tls = connect(&pa, addr, copy(&ma)).await.unwrap();
+            let (mut s, d) = handshake_h2(tls).await.unwrap();
+            let r = post(
+                &mut s,
+                &pa.peer.fqdn,
+                TERMINATE,
+                serde_json::to_vec(&ContextInfo {
+                    n32f_context_id: hex(na.outgoing.life.local),
+                })
+                .unwrap(),
+            )
+            .await;
+            drop(s);
+            d.abort();
+            r
+        };
+        let (s, r) = tokio::join!(nb.incoming.terminate_one(&l, copy(&mb)), bad);
+        s.unwrap();
+        assert_eq!(r, Err(Error::Http(StatusCode::FORBIDDEN)));
+        assert!(!nb.outgoing.life.closed.load(Ordering::Acquire));
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        let (a, b) = tokio::join!(
+            na.outgoing.terminate(addr, copy(&ma)),
+            nb.incoming.terminate_one(&l, copy(&mb))
+        );
+        a.unwrap();
+        b.unwrap();
+        assert!(
+            na.outgoing.life.closed.load(Ordering::Acquire)
+                && nb.outgoing.life.closed.load(Ordering::Acquire)
+        );
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        assert!(matches!(
+            nb.incoming.serve_one(&l, copy(&mb), nfaddr).await,
+            Err(Error::Expired)
+        ));
+        assert!(matches!(
+            na.outgoing
+                .forward(addr, copy(&ma), request("nf-b.test"))
+                .await,
+            Err(Error::Expired)
+        ));
+        // Same authenticated termination retry must receive the same paired ID.
+        let (a, b) = tokio::join!(
+            na.outgoing.terminate(addr, copy(&ma)),
+            nb.incoming.terminate_one(&l, copy(&mb))
+        );
+        a.unwrap();
+        b.unwrap();
+        // Re-negotiate a fresh TLS exporter, IDs and counters, never accept old JWE.
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        let s = tokio::spawn(negotiate_server(
+            l,
+            pb,
+            copy(&mb),
+            policies("nf-a.test", "nf-b.test"),
+        ));
+        let mut new_a = negotiate_client(
+            addr,
+            pa.clone(),
+            copy(&ma),
+            policies("nf-b.test", "nf-a.test"),
+        )
+        .await
+        .unwrap();
+        let mut new_b = s.await.unwrap().unwrap();
+        assert_ne!(new_a.outgoing.life.local, na.outgoing.life.local);
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        let (s, r) = tokio::join!(
+            new_b.incoming.serve_one(&l, copy(&mb), nfaddr),
+            send_outer(&pa, addr, copy(&ma), old)
+        );
+        s.unwrap();
+        assert_eq!(r, Err(Error::Http(StatusCode::FORBIDDEN)));
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        let (s, r) = tokio::join!(
+            new_b.incoming.serve_one(&l, copy(&mb), nfaddr),
+            new_a
+                .outgoing
+                .forward(addr, copy(&ma), request("nf-b.test"))
+        );
+        s.unwrap();
+        assert_eq!(r.unwrap().status, 201);
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        // Time expiry, without waiting five minutes in the test.
+        assert!(matches!(
+            fresh(Instant::now() - Duration::from_secs(301), false),
+            Err(Error::Expired)
+        ));
+        task.abort();
     }
     #[tokio::test]
     async fn negotiation_rejects_wrong_plmn_and_nonlocal() {

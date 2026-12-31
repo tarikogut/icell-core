@@ -1,0 +1,9 @@
+[package]
+name="icell-sigtran"
+version="0.1.0"
+edition="2024"
+license="Apache-2.0"
+description="Bounded RFC 4666 M3UA/SCCP local synthetic interoperability"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ran-transport={path="../ran-transport"}

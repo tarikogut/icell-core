@@ -1,0 +1,43 @@
+11: uesimtun0    inet 10.45.0.2/16 scope global uesimtun0\       valid_lft forever preferred_lft forever
+12: uesimtun1    inet 10.45.0.3/16 scope global uesimtun1\       valid_lft forever preferred_lft forever
+10.45.1.1 from 10.45.0.2 dev uesimtun0 table 102 uid 0
+10.45.1.1 from 10.45.0.3 dev uesimtun1 table 103 uid 0
+IMS UAs exit: 0, multi-AMF exit: 0
+IMS ePCO P-CSCF requested false supplied false
+IMS ePCO P-CSCF requested false supplied false
+All 2 distinct UE sessions concurrently active
+All 2 PFCP sessions deleted; association released
+UPF counters: N4 accepted 6, N4 rejected 0, active PFCP sessions 2, N3 uplink 0, N3 downlink 0, data rejected 0
+UPF counters: N4 accepted 8, N4 rejected 0, active PFCP sessions 2, N3 uplink 0, N3 downlink 0, data rejected 0
+UPF counters: N4 accepted 8, N4 rejected 0, active PFCP sessions 2, N3 uplink 1, N3 downlink 0, data rejected 0
+UPF counters: N4 accepted 8, N4 rejected 0, active PFCP sessions 2, N3 uplink 1, N3 downlink 1, data rejected 0
+UPF counters: N4 accepted 8, N4 rejected 0, active PFCP sessions 2, N3 uplink 2, N3 downlink 1, data rejected 0
+UPF counters: N4 accepted 8, N4 rejected 0, active PFCP sessions 2, N3 uplink 2, N3 downlink 2, data rejected 0
+UPF counters: N4 accepted 8, N4 rejected 0, active PFCP sessions 2, N3 uplink 3, N3 downlink 2, data rejected 0
+UPF counters: N4 accepted 8, N4 rejected 0, active PFCP sessions 2, N3 uplink 3, N3 downlink 3, data rejected 0
+UPF counters: N4 accepted 8, N4 rejected 0, active PFCP sessions 2, N3 uplink 4, N3 downlink 3, data rejected 0
+UPF counters: N4 accepted 8, N4 rejected 0, active PFCP sessions 2, N3 uplink 4, N3 downlink 4, data rejected 0
+UPF counters: N4 accepted 8, N4 rejected 0, active PFCP sessions 2, N3 uplink 5, N3 downlink 4, data rejected 0
+UPF counters: N4 accepted 8, N4 rejected 0, active PFCP sessions 2, N3 uplink 5, N3 downlink 5, data rejected 0
+UPF counters: N4 accepted 8, N4 rejected 0, active PFCP sessions 2, N3 uplink 6, N3 downlink 5, data rejected 0
+UPF counters: N4 accepted 8, N4 rejected 0, active PFCP sessions 2, N3 uplink 6, N3 downlink 6, data rejected 0
+UPF counters: N4 accepted 8, N4 rejected 0, active PFCP sessions 2, N3 uplink 7, N3 downlink 6, data rejected 0
+UPF counters: N4 accepted 8, N4 rejected 0, active PFCP sessions 2, N3 uplink 7, N3 downlink 7, data rejected 0
+UPF counters: N4 accepted 9, N4 rejected 0, active PFCP sessions 2, N3 uplink 7, N3 downlink 7, data rejected 0
+UPF counters: N4 accepted 9, N4 rejected 0, active PFCP sessions 2, N3 uplink 8, N3 downlink 7, data rejected 0
+UPF counters: N4 accepted 9, N4 rejected 0, active PFCP sessions 2, N3 uplink 8, N3 downlink 8, data rejected 0
+UPF counters: N4 accepted 9, N4 rejected 0, active PFCP sessions 2, N3 uplink 9, N3 downlink 8, data rejected 0
+UPF counters: N4 accepted 9, N4 rejected 0, active PFCP sessions 2, N3 uplink 9, N3 downlink 9, data rejected 0
+UPF counters: N4 accepted 9, N4 rejected 0, active PFCP sessions 2, N3 uplink 10, N3 downlink 9, data rejected 0
+UPF counters: N4 accepted 9, N4 rejected 0, active PFCP sessions 2, N3 uplink 10, N3 downlink 10, data rejected 0
+UPF counters: N4 accepted 9, N4 rejected 0, active PFCP sessions 2, N3 uplink 11, N3 downlink 10, data rejected 0
+UPF counters: N4 accepted 9, N4 rejected 0, active PFCP sessions 2, N3 uplink 11, N3 downlink 11, data rejected 0
+UPF counters: N4 accepted 20, N4 rejected 0, active PFCP sessions 1, N3 uplink 11, N3 downlink 11, data rejected 0
+UPF counters: N4 accepted 21, N4 rejected 0, active PFCP sessions 0, N3 uplink 11, N3 downlink 11, data rejected 0
+UPF counters: N4 accepted 22, N4 rejected 0, active PFCP sessions 0, N3 uplink 11, N3 downlink 11, data rejected 0
+UE bob: TUN IPv4 10.45.0.3:5060, verified AUTN and SIP AKA REGISTER 200
+UE bob: bidirectional RTP synthetic payload verified
+UE bob: SIP BYE answered
+UE alice: TUN IPv4 10.45.0.2:5060, verified AUTN and SIP AKA REGISTER 200
+UE alice: bidirectional RTP synthetic payload verified
+UE alice: SIP BYE 200

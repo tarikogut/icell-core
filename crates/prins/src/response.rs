@@ -140,7 +140,7 @@ impl ResponseChannel {
             meta_data: Metadata {
                 n32f_context_id: hex(&self.context),
                 message_id: message_id.into(),
-                authorized_ipx_id: None,
+                authorized_ipx_id: "NULL".into(),
             },
             status_line: input.status.to_string(),
             headers,
@@ -208,7 +208,7 @@ impl ResponseChannel {
             || integrity.status_line != status.to_string()
             || integrity.meta_data.n32f_context_id != hex(&self.context)
             || integrity.meta_data.message_id != message_id
-            || integrity.meta_data.authorized_ipx_id.is_some()
+            || integrity.meta_data.authorized_ipx_id != "NULL"
             || integrity.headers.len() != self.policy.headers.len()
             || integrity.payload.len() != self.policy.payload.len()
             || cipher.data_to_encrypt.is_empty()

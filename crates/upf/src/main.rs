@@ -25,6 +25,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if counters != prev {
                 println!("UPF counters: N4 accepted {}, N4 rejected {}, active PFCP sessions {}, N3 uplink {}, N3 downlink {}, data rejected {}",
                     counters.accepted_n4,counters.rejected_n4,daemon.session_count(),counters.uplink,counters.downlink,counters.rejected_data);
+                let total =
+                    daemon
+                        .usage_snapshot()
+                        .fold(icell_upf::Usage::default(), |mut sum, (_, u)| {
+                            sum.uplink_bytes = sum.uplink_bytes.saturating_add(u.uplink_bytes);
+                            sum.downlink_bytes =
+                                sum.downlink_bytes.saturating_add(u.downlink_bytes);
+                            sum.quota_denied = sum.quota_denied.saturating_add(u.quota_denied);
+                            sum.rate_denied = sum.rate_denied.saturating_add(u.rate_denied);
+                            sum
+                        });
+                println!(
+                    "UPF local usage: UL octets {}, DL octets {}, quota denied {}, rate denied {}",
+                    total.uplink_bytes, total.downlink_bytes, total.quota_denied, total.rate_denied
+                );
                 prev = counters;
             }
         } else {

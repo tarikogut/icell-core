@@ -133,6 +133,7 @@ fn independent_smf_restart_cleans_old_upf_then_recreates() {
         max_transactions: 32,
         peer_timeout_ms: 5000,
         recovery_timestamp: 500,
+        local_limits: vec![],
     })
     .unwrap();
     let (n4, n3, _) = daemon.addresses().unwrap();

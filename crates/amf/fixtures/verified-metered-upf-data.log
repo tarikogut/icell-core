@@ -1,0 +1,20 @@
+Independent UERANSIM v3.4.0, ARM64 Linux, Docker network none; synthetic UE; exact configured 168-byte aggregate local quota. Runner exit 0.
+11: uesimtun0    inet 10.45.0.2/16 scope global uesimtun0\       valid_lft forever preferred_lft forever
+PING 192.0.2.5 (192.0.2.5) from 10.45.0.2 uesimtun0: 56(84) bytes of data.
+1 packets transmitted, 1 received, 0% packet loss, time 0ms
+rtt min/avg/max/mdev = 4.987/4.987/4.987/0.000 ms
+1 packets transmitted, 0 received, 100% packet loss, time 0ms
+Second ping after exact local byte quota exit: 1 (expected 1)
+Ping exit: 0, AMF exit: 0
+AMF procedure: Registered
+Verified protected Registration Complete received
+AMF procedure: SessionActive
+Independent N4 PFCP Session Deletion and Association Release accepted
+[2026-12-31 06:00:11.440] [ngap] [info] NG Setup procedure is successful
+[2026-12-31 06:00:12.439] [nas] [info] Initial Registration is successful
+[2026-12-31 06:00:12.653] [nas] [info] PDU Session establishment is successful PSI[1]
+UPF local usage: UL octets 84, DL octets 84, quota denied 0, rate denied 0
+UPF local usage: UL octets 84, DL octets 84, quota denied 1, rate denied 0
+UPF counters: N4 accepted 10, N4 rejected 0, active PFCP sessions 0, N3 uplink 1, N3 downlink 1, data rejected 1
+UPF counters: N4 accepted 11, N4 rejected 0, active PFCP sessions 0, N3 uplink 1, N3 downlink 1, data rejected 1
+Verified authorized external local data-network ICMP echo reply

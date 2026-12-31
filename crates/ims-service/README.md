@@ -70,3 +70,41 @@ BYE or expiry revokes it. Actual two AKA-registered SIP UA test negotiates
 then transfers CPIM text and a separate application-confirmed delivery IMDN
 over real TCP; SIP MSRP sessions are loopback-only, not the synthetic private
 PDU bridge. No GSMA Universal Profile or real native RCS client certification.
+
+## Independent UERANSIM 5G PDU IMS proof
+
+The separate `run-ueransim-ims.sh` uses Linux Docker with networking disabled
+and an existing ueransim v3.4.0 image. It starts independent AMF, SMF, UPF and
+IMS DN-adapter binaries, one gNB and two UERANSIM UE instances, then two
+standalone SIP UA processes bound to the assigned TUN addresses 10.45.0.2 and
+10.45.0.3. Per-source routes reach only the synthetic P-CSCF address 10.45.1.1.
+Build the five Linux executables `icell-amf-multi-remote`, `icell-upf`,
+`icell-smf-service`, `icell-ims-access`, and `icell-ims-ua` from the
+current workspace; supply their directory with `ICELL_IMS_BIN_DIR` and the
+explicit synthetic test keys `ICELL_TEST_K`, `ICELL_TEST_OPC`, `ICELL_TEST_SQN`.
+The runner changes only temporary fixture copies and routes within its
+disposable namespace. No public port, RF or external network.
+
+Verified 2026-12-31 06:01 UTC: both independent simulated UEs established
+authorized IMS DNN sessions via protected NAS; the SMF uses default 5QI 5 for
+IMS DNN (not dedicated voice bearer). Both applications verified AUTN,
+completed SIP AKA REGISTER/200, INVITE/200/ACK, transferred bidirectional
+synthetic RTP bytes through the explicit private DN media relay and completed
+BYE/200. Actual separate UPF counted N3 UL11/DL11, N4 accepted22/rejected0,
+PFCP sessions 2→0; both UAs and AMF exited 0. See
+`fixtures/verified-independent-ueransim-ims.log`.
+
+UERANSIM v3.4.0 did **not request** P-CSCF IPv4 via ePCO (both requests logged
+false), and the AMF correctly did not insert an unsolicited response. The
+standalone SIP UAs use the explicitly configured P-CSCF address; the negotiated
+ePCO reply is independently covered by the synthetic NAS tests, not this
+independent UERANSIM execution. The DN relay receives only the trusted isolated
+UPF adapter packets, validates private source allocation mapped to the two
+synthetic SIP roles, and checks current dialog/SDP media endpoint before
+relaying RTP. The role/IP mapping is a static test fixture, not verified
+SIM-to-IMS provisioning. The test backend generates genuine Milenage vectors
+with OS randomness and explicit synthetic keys; it is not the separate durable
+HSS profile. The test client explicitly targets the gateway media port; this is
+not general SDP-rewriting SBC behavior. No native handset IMS stack, VoPS
+indication, dedicated 5QI1, codec/audio, IMS IPsec, IMS emergency services,
+VoLTE or native VoNR conformance is claimed.

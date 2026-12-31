@@ -138,6 +138,14 @@ struct Invoice {
     customer: String,
     currency: String,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Topup {
+    id: String,
+    customer: String,
+    iccid: String,
+    amount: i64,
+}
 fn reply(status: StatusCode, v: Value) -> Reply {
     Response::builder()
         .status(status)
@@ -180,6 +188,18 @@ async fn dispatch(req: Request<Incoming>, db: Arc<Mutex<Bss>>, acl: Arc<Acl>) ->
         );
     }
     if method == Method::GET {
+        if let Some((customer, iccid)) = path
+            .strip_prefix("/v1/balance/")
+            .and_then(|p| p.split_once('/'))
+        {
+            return match db.lock().await.balance(&s, customer, iccid).await {
+                Ok(v) => reply(
+                    StatusCode::OK,
+                    json!({"available":v.available.to_string(),"reserved":v.reserved.to_string(),"debited":v.debited.to_string()}),
+                ),
+                Err(e) => db_error(e),
+            };
+        }
         if let Some(customer) = path.strip_prefix("/v1/inventory/") {
             let r = db.lock().await.customer_inventory(&s, customer).await;
             return match r {
@@ -239,6 +259,10 @@ async fn dispatch(req: Request<Incoming>, db: Arc<Mutex<Bss>>, acl: Arc<Acl>) ->
             db.assign(&s, &p.id, &p.customer, &p.iccid)
                 .await
                 .map(|_| json!({"id":p.id,"state":"completed"}))
+        }
+        "/v1/topups" => {
+            let p = body!(Topup);
+            db.topup(&s,&p.id,&p.customer,&p.iccid,p.amount).await.map(|v|json!({"id":p.id,"available_after":v.to_string(),"unit":"synthetic-credit"}))
         }
         "/v1/rates" => {
             let p = body!(Rate);

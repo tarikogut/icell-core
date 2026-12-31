@@ -10,6 +10,8 @@ icell-config = { path = "../config" }
 icell-auth = { path = "../auth" }
 icell-identity = { path = "../identity" }
 icell-amf-nas = { path = "../amf-nas" }
+icell-ue-mobility = { path = "../ue-mobility" }
+icell-nas-security = { path = "../nas-security" }
 icell-amf-state = { path = "../amf-state" }
 icell-nas-accept = { path = "../nas-accept" }
 ran-codec = { path = "../ran-codec" }

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! Synthetic collocated P/I/S-CSCF roles, strict UDP SIP lab. No public network.
 pub mod aka;
+pub mod dn;
 pub mod pdu;
 use icell_hss_diameter::Backend;
 use ims_sip::{Message, StartLine};

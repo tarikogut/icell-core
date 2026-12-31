@@ -274,3 +274,45 @@ fn independent_upf_restart_invalidates_client_sessions() {
     assert!(!client.associated());
     assert_eq!(client.session_count(), 0);
 }
+
+#[test]
+fn local_quota_and_rate_gate_actual_independent_udp() {
+    let (mut config, cp, n4, n3, n6, ran, dn) = fixture();
+    config["local_limits"] = serde_json::json!([
+      {"ue":UE1,"quota_bytes":58,"bytes_per_second":1000000,"burst_bytes":58},
+      {"ue":UE2,"quota_bytes":10000,"bytes_per_second":1,"burst_bytes":29}
+    ]);
+    let path = temp_path();
+    let _process = launch(&path, &config);
+    let mut client = Client::connect(cp, n4, 100).unwrap();
+    let s1 = client.establish(10, rules(UE1, 101, 5)).unwrap();
+    let s2 = client.establish(11, rules(UE2, 102, 9)).unwrap();
+    activate(&mut client, s1, 201);
+    activate(&mut client, s2, 202);
+    // Exact 58 octets combined quota; further UL and DL both denied.
+    roundtrip(&ran, &dn, n3, n6, UE1, 101, 201, 5);
+    ran.send_to(&gtp(101, 5, &ip(UE1, DN, 1)), n3).unwrap();
+    rejected(&dn);
+    dn.send_to(&ip(DN, UE1, 2), n6).unwrap();
+    rejected(&ran);
+    // A separate subscriber still forwards; its token bucket is shared UL/DL.
+    let inner = ip(UE2, DN, 3);
+    ran.send_to(&gtp(102, 9, &inner), n3).unwrap();
+    let mut buf = [0u8; 2048];
+    let (n, _) = dn.recv_from(&mut buf).unwrap();
+    assert_eq!(&buf[..n], &inner);
+    dn.send_to(&ip(DN, UE2, 4), n6).unwrap();
+    rejected(&ran);
+    // No quota reset by reestablishment or association replacement.
+    client.delete(s1).unwrap();
+    client.delete(s2).unwrap();
+    client.release().unwrap();
+    drop(client);
+    let mut client = Client::connect(cp, n4, 101).unwrap();
+    let s = client.establish(12, rules(UE1, 103, 5)).unwrap();
+    activate(&mut client, s, 203);
+    ran.send_to(&gtp(103, 5, &ip(UE1, DN, 9)), n3).unwrap();
+    rejected(&dn);
+    client.delete(s).unwrap();
+    client.release().unwrap();
+}

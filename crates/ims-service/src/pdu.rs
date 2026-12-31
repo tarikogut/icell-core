@@ -37,7 +37,7 @@ fn udp_checksum(src: Ipv4Addr, dst: Ipv4Addr, udp: &[u8]) -> u16 {
     v.extend_from_slice(udp);
     checksum(&v)
 }
-fn inner_udp(ip: &[u8]) -> Result<(SocketAddrV4, SocketAddrV4, &[u8]), Error> {
+pub(crate) fn inner_udp(ip: &[u8]) -> Result<(SocketAddrV4, SocketAddrV4, &[u8]), Error> {
     // UPF already validates actual IPv4 length/checksum and nonfragmentation.
     if ip.len() < 28 || ip.len() > MAX || ip[0] != 0x45 || ip[9] != 17 {
         return Err(Error::Invalid);
