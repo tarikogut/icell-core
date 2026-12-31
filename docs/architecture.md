@@ -11,7 +11,7 @@ Original Rust libraries implement bounded protocol interfaces and state machines
 | NRF | Loopback HTTP/2 NF discovery and lifecycle | Complete schemas, interoperable client NFs, TLS/auth |
 | SMF/UPF | Authenticated synthetic N1 session, IPv4/TEID/QFI allocation, GTP-U packet validation, PFCP header/heartbeat | N11/N4 session establishment, N3 UDP, isolated TUN, real UE packet exchange, policy, charging, QoS and release |
 | EPC | EPS attach/security; PostgreSQL HSS EPS and IMS AKA vectors; S6a/Cx wire subsets | Authenticated full HSS Diameter peer lifecycle; S11/S5/S8 GTPv2-C, S-GW/P-GW, PCRF, dedicated bearers |
-| Charging | Prepaid OCS PostgreSQL ledger, quota-enforced synthetic packet flow, Gy/Ro Diameter CCR/CCA, Nchf HTTP/2 loopback and shared database proof | Multi-rating-group, real PFCP usage reporting, durable service lifecycle, real ECE interoperability, CDR and billing |
+| Charging | Prepaid OCS PostgreSQL ledger, quota-enforced synthetic packet flow, Gy/Ro Diameter CCR/CCA, Nchf HTTP/2 loopback and shared database proof | Multi-rating-group, real PFCP usage reporting, durable service lifecycle, external peer interoperability, CDR and billing |
 | IMS | SIP and Diameter/Cx foundations | P-CSCF discovery, P/I/S-CSCF, IMS-AKA, HSS/UDM adapters, Rx/N5 policy, SIP/SDP/RTP and independent VoLTE/VoNR |
 | 6G | Roadmap only | Formal applicable specs, isolated experiments and documented conformance |
 

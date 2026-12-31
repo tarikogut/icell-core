@@ -9,7 +9,7 @@ Service-Context-Id and Result-Code. Strict profile rejects unimplemented
 AVPs even when optional (tariff changes, credit pools or multi-service
 semantics must not be silently ignored). No direct EVENT charging, vendor
 AVPs, generic error-bit answer processing, multiple rating groups, transport,
-peer authentication, or remote operator billing. No Oracle ECE-certified
+peer authentication, or remote operator billing. No vendor-certified
 interoperability; a real integration requires a vendor test environment,
 service-context and dictionary exchange, and charging policy alignment.
 [Reference: RFC 8506](https://www.rfc-editor.org/rfc/rfc8506.html), sections
@@ -35,7 +35,7 @@ retransmitted CCR and termination through the charging adapter. Peer
 identity is only compared with trusted synthetic configuration, not
 cryptographically authenticated. No daemon is started automatically. This
 is not a standards-complete peer state machine, nor a secure deployment
-or Oracle ECE interoperability test.
+or external peer interoperability test.
 
 The Tokio path calls `adapter::handle_async` against the generic
 `icell_charging::CreditBackend` trait. The in-memory adapter remains

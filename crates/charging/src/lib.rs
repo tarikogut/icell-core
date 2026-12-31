@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 //! Transactional, bounded, single-process prepaid charging. Integer lab
 //! credits, one immutable tariff/rating-group per session, delta usage.
-//! Not a durable ledger, real-money system, or Oracle ECE implementation.
+//! Not a durable ledger, real-money system, or production billing system.
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

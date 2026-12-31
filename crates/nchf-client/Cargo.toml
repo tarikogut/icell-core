@@ -1,5 +1,5 @@
 [package]
-name = "icell-ece-nchf-client"
+name = "icell-nchf-client"
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"

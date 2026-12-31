@@ -603,20 +603,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "icell-ece-nchf-client"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chrono",
- "http-body-util",
- "hyper",
- "hyper-util",
- "icell-chf-sbi",
- "serde_json",
- "tokio",
-]
-
-[[package]]
 name = "icell-eps-auth-nas"
 version = "0.1.0"
 
@@ -741,6 +727,20 @@ name = "icell-nas-transport"
 version = "0.1.0"
 dependencies = [
  "icell-nas-header",
+]
+
+[[package]]
+name = "icell-nchf-client"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chrono",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "icell-chf-sbi",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

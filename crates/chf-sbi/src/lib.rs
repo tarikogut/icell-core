@@ -1,4 +1,4 @@
-//! Original loopback-only CHF laboratory API; not a certified Oracle ECE adapter.
+//! Original loopback-only CHF laboratory API; uses the independent iCell charging engine.
 use bytes::Bytes;
 use chrono::{DateTime, SecondsFormat, Utc};
 use http_body_util::{BodyExt, Full, Limited};
