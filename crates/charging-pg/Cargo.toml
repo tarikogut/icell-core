@@ -1,0 +1,14 @@
+[package]
+name = "icell-charging-pg"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Durable PostgreSQL backend for iCell lab charging"
+publish = false
+
+[dependencies]
+icell-charging = { path = "../charging" }
+tokio-postgres = "0.7"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

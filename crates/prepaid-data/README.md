@@ -1,0 +1,3 @@
+# Prepaid SMF/UPF lab gate
+
+The optional quota gate links authenticated AMF subscriber identity, allocated SMF session resources, an OCS integer-credit reservation and validated in-process GTP-U IPv4 packets. Only the gated path is metered; existing raw UPF codec is not a network daemon. Packets exceeding the outstanding grant fail closed; usage is settled during quota renewal and termination. Failed RAN setup requires caller termination to refund the reservation. Counting is inner IPv4 octets, headers included, in both directions, not a 3GPP production counter. No actual PFCP usage reporting, deployment or Oracle ECE server is provided.

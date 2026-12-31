@@ -1,0 +1,18 @@
+[package]
+name = "icell-hss-diameter"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+diameter = { path = "../diameter" }
+icell-hss-pg = { path = "../hss-pg" }
+zeroize = "1.8"
+tokio = { version = "1", features = ["net", "io-util", "time", "rt", "macros"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio-postgres = "0.7.19"
+icell-aka = { path = "../aka" }
+icell-eps-security = { path = "../eps-security" }

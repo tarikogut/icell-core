@@ -24,3 +24,5 @@ icell-upf-lab = { path = "../upf-lab" }
 icell-gtpu = { path = "../gtpu" }
 icell-eps-security = { path = "../eps-security" }
 icell-eps-auth-nas = { path = "../eps-auth-nas" }
+icell-charging = { path = "../charging" }
+icell-prepaid-data = { path = "../prepaid-data" }

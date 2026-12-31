@@ -1,0 +1,11 @@
+[package]
+name = "diameter-cc"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Offline Diameter Credit-Control wire subset"
+
+[dependencies]
+diameter = { path = "../diameter" }
+icell-charging = { path = "../charging" }
+tokio = { version = "1", features = ["net", "io-util", "time", "rt", "macros"] }

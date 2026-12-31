@@ -1,0 +1,14 @@
+[package]
+name = "icell-hss-pg"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Synthetic LTE/IMS HSS PostgreSQL repository and authentication vectors"
+[dependencies]
+icell-aka = { path = "../aka" }
+icell-eps-security = { path = "../eps-security" }
+tokio-postgres = "0.7.19"
+getrandom = "0.2.17"
+zeroize = "1.8"
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

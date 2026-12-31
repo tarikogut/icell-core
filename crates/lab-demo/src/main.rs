@@ -122,6 +122,12 @@ fn run() -> Result<(), String> {
         supi.clone(),
         step!(DnnPolicy::new("internet", slice, 9)),
     );
+    let mut prepaid = icell_charging::Engine::new(1, 8);
+    let charging_id = format!("imsi-{}", supi.imsi());
+    step!(prepaid.provision(&charging_id, 100));
+    step!(prepaid.tariff(10, icell_charging::Unit::Octets, 1));
+    step!(prepaid.tariff(20, icell_charging::Unit::Seconds, 2));
+    step!(prepaid.tariff(30, icell_charging::Unit::Events, 3));
     let mut manager = step!(Manager::new(Ipv4Addr::new(10, 45, 0, 0), 24, 4));
     let sm = step!(SessionMessage {
         session_id: 1,
@@ -174,6 +180,13 @@ fn run() -> Result<(), String> {
         &authorization
     ));
     let failed_teid = failed.resources().upf_teid;
+    let mut failed_quota = step!(icell_prepaid_data::Quota::reserve(
+        &mut prepaid,
+        &amf,
+        failed.resources(),
+        10,
+        48
+    ));
     if !matches!(
         icell_smf_lab::confirm(
             &mut amf,
@@ -192,6 +205,10 @@ fn run() -> Result<(), String> {
     {
         return Err("invalid RAN was not rolled back".into());
     }
+    step!(failed_quota.terminate(&mut prepaid));
+    if prepaid.balance(&charging_id).map(|b| b.available) != Some(100) {
+        return Err("failed setup charging refund mismatch".into());
+    }
     let wire = step!(ue.protect(&ul));
     let pending = step!(icell_smf_lab::prepare(
         &mut amf,
@@ -203,17 +220,30 @@ fn run() -> Result<(), String> {
     if manager.active_by_teid(r.upf_teid).is_some() {
         return Err("premature forwarding".into());
     }
+    let mut quota = match icell_prepaid_data::Quota::reserve(&mut prepaid, &amf, r, 10, 48) {
+        Ok(q) => q,
+        Err(e) => {
+            icell_smf_lab::abort(&mut manager, pending);
+            return Err(format!("initial credit rejected: {e:?}"));
+        }
+    };
     let ran = RanPeer {
         ip: Ipv4Addr::new(192, 0, 2, 1),
         teid: 42,
     };
-    let down = step!(icell_smf_lab::confirm(
+    let down = match icell_smf_lab::confirm(
         &mut amf,
         &mut manager,
         pending,
         ran,
-        Ambr { unit: 6, value: 10 }
-    ));
+        Ambr { unit: 6, value: 10 },
+    ) {
+        Ok(d) => d,
+        Err(e) => {
+            step!(quota.terminate(&mut prepaid));
+            return Err(format!("RAN failed: {e:?}"));
+        }
+    };
     let inner = step!(ue.unprotect(&down));
     let t = step!(Transport::decode(&inner));
     let a = step!(SessionMessage::decode(t.sm));
@@ -239,15 +269,38 @@ fn run() -> Result<(), String> {
         payload: &up
     }
     .encode());
-    if step!(icell_upf_lab::uplink(&manager, ran.ip, &gtp)) != up {
+    if step!(quota.uplink(&manager, ran.ip, &gtp)) != up {
         return Err("uplink mismatch".into());
     }
     let reply = ip(outside, r.ue_ipv4);
-    let dl = step!(icell_upf_lab::downlink(&manager, &reply));
+    let dl = step!(quota.downlink(&manager, &reply));
     let decoded = step!(Packet::decode(&dl.datagram));
     if decoded.teid != ran.teid || decoded.payload != reply || dl.ran_ip != ran.ip {
         return Err("downlink mismatch".into());
     }
+    if quota.remaining() != 0
+        || !matches!(
+            quota.uplink(&manager, ran.ip, &gtp),
+            Err(icell_prepaid_data::Error::Exhausted)
+        )
+    {
+        return Err("prepaid quota gate allowed overconsumption".into());
+    }
+    if step!(quota.renew(&mut prepaid, 24)).granted != 24 {
+        return Err("OCS renew mismatch".into());
+    }
+    step!(quota.uplink(&manager, ran.ip, &gtp));
+    step!(quota.terminate(&mut prepaid));
+    if prepaid.balance(&charging_id)
+        != Some(icell_charging::Balance {
+            available: 28,
+            reserved: 0,
+            debited: 72,
+        })
+    {
+        return Err("OCS settled balance mismatch".into());
+    }
+    println!("OCS: 48-octet grant enforced, reauthorization 24 octets, 72 credits settled, failed setup refunded");
     manager.release(&step!(SessionKey::new(supi, 1)));
     if icell_upf_lab::uplink(&manager, ran.ip, &gtp).is_ok() {
         return Err("released tunnel forwarded".into());
@@ -339,6 +392,47 @@ fn run() -> Result<(), String> {
         return Err("unexpected LTE attach state".into());
     }
     println!("LTE: synthetic MME attach workflow reached LabComplete (remaining bearer/radio events simulated)");
+    use icell_charging::{Phase as ChargePhase, Request as ChargeRequest, Unit as ChargeUnit};
+    let voice = ChargeRequest {
+        session_id: "synthetic-voice".into(),
+        subscriber: charging_id.clone(),
+        rating_group: 20,
+        unit: ChargeUnit::Seconds,
+        phase: ChargePhase::Initial,
+        number: 0,
+        used: 0,
+        requested: 5,
+    };
+    step!(prepaid.apply(voice.clone()));
+    step!(prepaid.apply(ChargeRequest {
+        phase: ChargePhase::Terminate,
+        number: 1,
+        used: 3,
+        requested: 0,
+        ..voice
+    }));
+    let sms = ChargeRequest {
+        session_id: "synthetic-sms".into(),
+        subscriber: charging_id.clone(),
+        rating_group: 30,
+        unit: ChargeUnit::Events,
+        phase: ChargePhase::Event,
+        number: 0,
+        used: 0,
+        requested: 2,
+    };
+    let result = step!(prepaid.apply(sms.clone()));
+    if step!(prepaid.apply(sms)) != result
+        || prepaid.balance(&charging_id)
+            != Some(icell_charging::Balance {
+                available: 16,
+                reserved: 0,
+                debited: 84,
+            })
+    {
+        return Err("voice/event rating mismatch".into());
+    }
+    println!("OCS: synthetic voice duration and SMS events rated; replay did not double debit");
     println!(
         "Result: offline lab fixtures passed; this executable does not test external UE interoperability"
     );

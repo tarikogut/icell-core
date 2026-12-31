@@ -1,0 +1,16 @@
+[package]
+name = "icell-ece-nchf-client"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Local HTTP/2 Nchf quota client for ECE-facing interoperability laboratory"
+
+[dependencies]
+icell-chf-sbi = { path = "../chf-sbi" }
+bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http2"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time"] }
