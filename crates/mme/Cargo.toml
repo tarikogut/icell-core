@@ -14,6 +14,11 @@ icell-eps-security = { path="../eps-security" }
 icell-hss-diameter = { path="../hss-diameter" }
 zeroize = "1.8"
 getrandom = "0.2.17"
+icell-eps-nas = { path="../eps-nas" }
+icell-mme-state = { path="../mme-state" }
+icell-gtpv2c = { path="../gtpv2c" }
+ran-codec = { path="../ran-codec" }
+icell-gtpu = { path="../gtpu" }
 [target.'cfg(target_os="linux")'.dependencies]
 ran-transport = { path="../ran-transport" }
 [dev-dependencies]

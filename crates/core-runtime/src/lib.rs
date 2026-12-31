@@ -13,6 +13,7 @@ use tokio::{
     time::timeout,
 };
 use tokio_postgres::Client;
+pub mod telemetry;
 /// Secret DSN can be supplied by a mounted file or an explicitly configured
 /// environment variable. No sample passwords or implicit database fallback.
 pub fn db_config() -> io::Result<tokio_postgres::Config> {
@@ -67,6 +68,7 @@ pub async fn readiness(
     listener: TcpListener,
     db: &Client,
     store: &icell_config::ReloadStore,
+    telemetry: &telemetry::Telemetry,
 ) -> io::Result<()> {
     if !listener.local_addr()?.ip().is_loopback() {
         return Err(io::Error::other("integration health requires loopback"));
@@ -92,24 +94,43 @@ pub async fn readiness(
             continue;
         }
         let line = buf.split(|b| *b == b'\n').next().unwrap_or(&[]);
-        let (status, body) = if line == b"GET /readyz HTTP/1.1\r"
-            || line == b"GET /readyz HTTP/1.0\r"
-        {
-            let snapshot = store.snapshot()?;
-            if matches!(
+        let ready_request = line == b"GET /readyz HTTP/1.1\r" || line == b"GET /readyz HTTP/1.0\r";
+        let metrics_request =
+            line == b"GET /metrics HTTP/1.1\r" || line == b"GET /metrics HTTP/1.0\r";
+        let telemetry_request =
+            line == b"GET /v1/telemetry HTTP/1.1\r" || line == b"GET /v1/telemetry HTTP/1.0\r";
+        let ready = if ready_request || metrics_request || telemetry_request {
+            let ready = matches!(
                 timeout(Duration::from_secs(2), db.simple_query("SELECT 1")).await,
                 Ok(Ok(_))
-            ) {
+            );
+            telemetry.probe(ready);
+            ready
+        } else {
+            false
+        };
+        let (status, body) = if ready_request {
+            let snapshot = store.snapshot()?;
+            if ready {
                 ("200 OK",format!("{{\"status\":\"ready\",\"scope\":\"configured-integration-services\",\"services\":[\"NRF\",\"CHF\",\"HSS-S6a\",\"HSS-Cx\",\"OCS\"],\"configHash\":\"{}\",\"configGeneration\":{}}}",snapshot.config_hash,snapshot.generation))
             } else {
                 ("503 Service Unavailable",format!("{{\"status\":\"database-unavailable\",\"configHash\":\"{}\",\"configGeneration\":{}}}",snapshot.config_hash,snapshot.generation))
             }
+        } else if metrics_request {
+            ("200 OK", telemetry.metrics())
+        } else if telemetry_request {
+            ("200 OK", telemetry.json())
         } else if line == b"GET /healthz HTTP/1.1\r" || line == b"GET /healthz HTTP/1.0\r" {
             ("200 OK", "{\"status\":\"alive\"}".to_owned())
         } else {
             ("404 Not Found", "{\"status\":\"not-found\"}".to_owned())
         };
-        let response=format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len());
+        let content_type = if metrics_request {
+            "text/plain; version=0.0.4; charset=utf-8"
+        } else {
+            "application/json"
+        };
+        let response=format!("HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len());
         let _ = timeout(
             Duration::from_secs(2),
             socket.write_all(response.as_bytes()),

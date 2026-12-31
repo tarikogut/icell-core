@@ -20,8 +20,8 @@ mme=0x89abcdef
 nas=bytes.fromhex("07417108901010103254769802040400040201d011")
 req=[ie(59,"reject","GlobalEnb",{"plmn":plmn,"enb":("macro",bits(enb,20))}),ie(64,"reject","LteTas",[{"tac":tac,"broadcasts":[plmn]}]),ie(137,"ignore","Paging","v128")]
 resp=[ie(105,"reject","Gummeis",[{"plmns":[plmn],"groups":[bytes.fromhex("1234")],"codes":[b"\x56"]}]),ie(87,"ignore","Capacity",200)]
-initial=[ie(8,"reject","EnbUeId",ran),ie(26,"reject","Nas",nas),ie(67,"reject","Tai",{"plmn":plmn,"tac":tac}),ie(10,"ignore","Ecgi",{"plmn":plmn,"cell":bits(cell,28)}),ie(134,"ignore","RrcCause","moSignalling")]
-up=[ie(0,"reject","MmeUeId",mme),ie(8,"reject","EnbUeId",ran),ie(26,"reject","Nas",bytes.fromhex("0753080102030405060708")),ie(10,"ignore","Ecgi",{"plmn":plmn,"cell":bits(cell,28)}),ie(67,"ignore","Tai",{"plmn":plmn,"tac":tac})]
+initial=[ie(8,"reject","EnbUeId",ran),ie(26,"reject","Nas",nas),ie(67,"reject","Tai",{"plmn":plmn,"tac":tac}),ie(100,"ignore","Ecgi",{"plmn":plmn,"cell":bits(cell,28)}),ie(134,"ignore","RrcCause","moSignalling")]
+up=[ie(0,"reject","MmeUeId",mme),ie(8,"reject","EnbUeId",ran),ie(26,"reject","Nas",bytes.fromhex("0753080102030405060708")),ie(100,"ignore","Ecgi",{"plmn":plmn,"cell":bits(cell,28)}),ie(67,"ignore","Tai",{"plmn":plmn,"tac":tac})]
 down=[ie(0,"reject","MmeUeId",mme),ie(8,"reject","EnbUeId",ran),ie(26,"reject","Nas",bytes.fromhex("0754"))]
 for name,kind,proc,c,fields in [("setup-request","initiating",17,"reject",req),("setup-response","successful",17,"reject",resp),("initial-ue","initiating",12,"ignore",initial),("uplink-nas","initiating",13,"ignore",up),("downlink-nas","initiating",11,"ignore",down)]:
     pdu(name,kind,proc,c,fields)

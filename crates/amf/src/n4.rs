@@ -14,6 +14,7 @@ use std::{
 pub enum Error {
     Io(io::Error),
     Codec(pfcp::Error),
+    Remote(icell_upf::Error),
     InvalidEndpoint,
     Correlation,
     Rejected,
@@ -36,7 +37,7 @@ impl From<pfcp::Error> for Error {
     }
 }
 
-pub struct Link {
+pub struct LocalLink {
     cp: UdpSocket,
     up: UdpSocket,
     cp_addr: SocketAddrV4,
@@ -50,7 +51,7 @@ pub struct Link {
     next_sequence: u32,
     active_ran: Option<RanPeer>,
 }
-impl Link {
+impl LocalLink {
     pub fn establish(
         cp: SocketAddrV4,
         up: SocketAddrV4,
@@ -324,7 +325,7 @@ mod tests {
     fn actual_pfcp_udp_lifecycle_gates_forwarding() {
         let upf = Ipv4Addr::new(127, 0, 0, 2);
         let ran = Ipv4Addr::new(127, 0, 0, 3);
-        let mut n4 = Link::establish(addr(), addr(), resources(), upf, ran).unwrap();
+        let mut n4 = LocalLink::establish(addr(), addr(), resources(), upf, ran).unwrap();
         assert!(!n4.ready());
         assert!(
             n4.activate(RanPeer {
@@ -346,7 +347,7 @@ mod tests {
     #[test]
     fn external_endpoint_refused_before_bind() {
         assert!(matches!(
-            Link::establish(
+            LocalLink::establish(
                 SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 8805),
                 addr(),
                 resources(),
@@ -355,5 +356,186 @@ mod tests {
             ),
             Err(Error::InvalidEndpoint)
         ));
+    }
+}
+
+pub enum Link {
+    Local(LocalLink),
+    Remote(RemoteLink),
+}
+impl Link {
+    pub fn establish(
+        cp: SocketAddrV4,
+        up: SocketAddrV4,
+        resources: Resources,
+        upf_n3: Ipv4Addr,
+        ran_n3: Ipv4Addr,
+        external: bool,
+    ) -> Result<Self, Error> {
+        if external {
+            RemoteLink::establish(cp, up, resources, upf_n3, ran_n3).map(Self::Remote)
+        } else {
+            LocalLink::establish(cp, up, resources, upf_n3, ran_n3).map(Self::Local)
+        }
+    }
+    pub fn activate(&mut self, ran: RanPeer) -> Result<(), Error> {
+        match self {
+            Self::Local(link) => link.activate(ran),
+            Self::Remote(link) => link.activate(ran),
+        }
+    }
+    pub fn ready(&self) -> bool {
+        match self {
+            Self::Local(link) => link.ready(),
+            Self::Remote(link) => link.ready,
+        }
+    }
+    pub fn heartbeat(&mut self) -> Result<(), Error> {
+        match self {
+            Self::Local(_) => Ok(()),
+            Self::Remote(link) => {
+                if let Err(e) = link.client.heartbeat() {
+                    link.ready = false;
+                    return Err(Error::Remote(e));
+                }
+                Ok(())
+            }
+        }
+    }
+    pub fn delete(&mut self) -> Result<(), Error> {
+        match self {
+            Self::Local(link) => link.delete(),
+            Self::Remote(link) => link.delete(),
+        }
+    }
+}
+
+pub struct RemoteLink {
+    client: icell_upf::client::Client,
+    up_seid: u64,
+    ran_n3: Ipv4Addr,
+    ready: bool,
+}
+impl RemoteLink {
+    fn establish(
+        cp: SocketAddrV4,
+        up: SocketAddrV4,
+        resources: Resources,
+        upf_n3: Ipv4Addr,
+        ran_n3: Ipv4Addr,
+    ) -> Result<Self, Error> {
+        if !cp.ip().is_loopback()
+            || !up.ip().is_loopback()
+            || !upf_n3.is_loopback()
+            || !ran_n3.is_loopback()
+            || upf_n3 == ran_n3
+            || resources.upf_teid == 0
+            || !(1..=63).contains(&resources.default_qfi)
+            || !resources.ue_ipv4.is_private()
+        {
+            return Err(Error::InvalidEndpoint);
+        }
+        // TS 29.244 Recovery Time Stamp uses NTP seconds. This scoped process
+        // startup moment is not a persisted full production recovery epoch.
+        let unix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| Error::State)?
+            .as_secs();
+        let recovery = unix.wrapping_add(2_208_988_800) as u32;
+        let mut client =
+            icell_upf::client::Client::connect(cp, up, recovery).map_err(Error::Remote)?;
+        let qfi = Some(resources.default_qfi);
+        let rules = pfcp::Rules {
+            pdrs: vec![
+                pfcp::Pdr {
+                    id: 1,
+                    precedence: 100,
+                    pdi: pfcp::Pdi {
+                        source: pfcp::Interface::Access,
+                        fteid: Some(pfcp::FTeid {
+                            teid: resources.upf_teid,
+                            ipv4: upf_n3,
+                        }),
+                        ue: pfcp::UeAddress::Source(resources.ue_ipv4),
+                        qfi,
+                    },
+                    outer_removal: true,
+                    far_id: 1,
+                },
+                pfcp::Pdr {
+                    id: 2,
+                    precedence: 100,
+                    pdi: pfcp::Pdi {
+                        source: pfcp::Interface::Core,
+                        fteid: None,
+                        ue: pfcp::UeAddress::Destination(resources.ue_ipv4),
+                        qfi,
+                    },
+                    outer_removal: false,
+                    far_id: 2,
+                },
+            ],
+            fars: vec![
+                pfcp::Far {
+                    id: 1,
+                    action: pfcp::Action::Drop,
+                },
+                pfcp::Far {
+                    id: 2,
+                    action: pfcp::Action::Drop,
+                },
+            ],
+        };
+        let up_seid = match client.establish(u64::from(resources.upf_teid), rules) {
+            Ok(seid) => seid,
+            Err(e) => {
+                let _ = client.release();
+                return Err(Error::Remote(e));
+            }
+        };
+        Ok(Self {
+            client,
+            up_seid,
+            ran_n3,
+            ready: false,
+        })
+    }
+    fn activate(&mut self, ran: RanPeer) -> Result<(), Error> {
+        if self.ready || ran.ip != self.ran_n3 || ran.teid == 0 {
+            return Err(Error::InvalidEndpoint);
+        }
+        self.client
+            .modify(
+                self.up_seid,
+                vec![
+                    pfcp::Change::UpdateFar(pfcp::Far {
+                        id: 1,
+                        action: pfcp::Action::Forward {
+                            destination: pfcp::Interface::Core,
+                            outer: None,
+                        },
+                    }),
+                    pfcp::Change::UpdateFar(pfcp::Far {
+                        id: 2,
+                        action: pfcp::Action::Forward {
+                            destination: pfcp::Interface::Access,
+                            outer: Some(pfcp::FTeid {
+                                teid: ran.teid,
+                                ipv4: ran.ip,
+                            }),
+                        },
+                    }),
+                ],
+            )
+            .map_err(Error::Remote)?;
+        self.ready = true;
+        Ok(())
+    }
+    fn delete(&mut self) -> Result<(), Error> {
+        self.ready = false;
+        let result = self.client.delete(self.up_seid).map_err(Error::Remote);
+        // Always attempt association release, even if transaction correlation failed.
+        let release = self.client.release().map_err(Error::Remote);
+        result.and(release)
     }
 }

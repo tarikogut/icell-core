@@ -207,6 +207,110 @@ pub fn encode_initial_context_setup_request(
     ies.push(ie(KEY, Reject, r.security_key.to_vec()));
     outer(false, ies)
 }
+/// Strict inverse of the single IPv4 E-RAB InitialContextSetupRequest subset.
+pub fn decode_initial_context_setup_request(
+    data: &[u8],
+) -> Result<InitialContextSetupRequest, Error> {
+    use Criticality::Reject;
+    let Pdu::Initiating(m) = decode_pdu(data)? else {
+        return Err(Error::Unsupported);
+    };
+    if m.procedure != INITIAL_CONTEXT_SETUP || m.criticality != Reject {
+        return Err(Error::Unsupported);
+    }
+    let data = &m.value;
+    if data.len() < 3 || data[0] != 0 || u16::from_be_bytes([data[1], data[2]]) != 6 {
+        return Err(Error::Unsupported);
+    }
+    let body: Body = decode_exact(&data[1..])?;
+    validate_ies(
+        &body.ies,
+        &[
+            (MME, Reject),
+            (ENB, Reject),
+            (AMBR, Reject),
+            (ERAB_REQ, Reject),
+            (CAPS, Reject),
+            (KEY, Reject),
+        ],
+    )?;
+    let get = |id| {
+        body.ies
+            .iter()
+            .find(|i| i.id == id)
+            .map(|i| i.value.as_ref())
+            .ok_or(Error::Missing(id))
+    };
+    let rates = get(AMBR)?;
+    fn bit_rate(data: &[u8], first: bool) -> Result<(u64, &[u8]), Error> {
+        let o = *data.first().ok_or(Error::InvalidAper)?;
+        let shift = if first { 3 } else { 5 };
+        let n = ((o >> shift) & 7) as usize + 1;
+        let value = data.get(1..1 + n).ok_or(Error::InvalidAper)?;
+        if n > 5 {
+            return Err(Error::Unsupported);
+        }
+        let v = value.iter().fold(0u64, |a, b| (a << 8) | u64::from(*b));
+        Ok((v, &data[n + 1..]))
+    }
+    let (down, tail) = bit_rate(rates, true)?;
+    let (up, tail) = bit_rate(tail, false)?;
+    if !tail.is_empty() || ambr(down, up)? != rates {
+        return Err(Error::InvalidAper);
+    }
+    let caps_raw = get(CAPS)?;
+    if caps_raw.len() != 5 {
+        return Err(Error::InvalidAper);
+    }
+    let raw = caps_raw.iter().fold(0u64, |v, b| (v << 8) | u64::from(*b));
+    let security_encryption = (raw >> 21) as u16;
+    let security_integrity = (raw >> 4) as u16;
+    if caps(security_encryption, security_integrity) != caps_raw {
+        return Err(Error::InvalidAper);
+    }
+    let item = read_single(get(ERAB_REQ)?, ERAB_REQ_ITEM, Reject)?;
+    if item.len() < 14
+        || item[0] & 0xb0 != 0
+        || item[1] != 0
+        || item[3] & 0xc3 != 0
+        || item[4..6] != [0x0f, 0x80]
+    {
+        return Err(Error::Unsupported);
+    }
+    let nas = if item[0] & 0x40 != 0 {
+        let v: OctetString = decode_exact(&item[14..])?;
+        if v.is_empty() || v.len() > 4094 {
+            return Err(Error::Limit);
+        }
+        Some(v.to_vec())
+    } else {
+        if item.len() != 14 {
+            return Err(Error::Unsupported);
+        }
+        None
+    };
+    let bearer = ErabSetup {
+        ebi: item[0] & 15,
+        qci: item[2],
+        arp_priority: item[3] >> 2,
+        uplink_ipv4: item[6..10].try_into().map_err(|_| Error::InvalidAper)?,
+        uplink_teid: u32::from_be_bytes(item[10..14].try_into().map_err(|_| Error::InvalidAper)?),
+        nas,
+    };
+    if erab_req(&bearer)? != get(ERAB_REQ)? {
+        return Err(Error::InvalidAper);
+    }
+    Ok(InitialContextSetupRequest {
+        mme_ue_id: decode_id(get(MME)?, 4)?,
+        enb_ue_id: decode_id(get(ENB)?, 3)?,
+        ambr_downlink: down,
+        ambr_uplink: up,
+        security_encryption,
+        security_integrity,
+        security_key: get(KEY)?.try_into().map_err(|_| Error::InvalidAper)?,
+        bearer,
+    })
+}
 pub fn encode_initial_context_setup_response(r: ContextResponse) -> Result<Vec<u8>, Error> {
     use Criticality::Ignore;
     let mut ies = ids(r.mme_ue_id, r.enb_ue_id, Ignore)?;
@@ -288,6 +392,21 @@ mod tests {
         };
         assert_eq!(
             encode_initial_context_setup_request(&req).unwrap(),
+            hex(include_str!("../fixtures/s1context-request.hex"))
+        );
+        let decoded = decode_initial_context_setup_request(&hex(include_str!(
+            "../fixtures/s1context-request.hex"
+        )))
+        .unwrap();
+        assert_eq!(decoded.mme_ue_id, req.mme_ue_id);
+        assert_eq!(decoded.enb_ue_id, req.enb_ue_id);
+        assert_eq!(decoded.ambr_downlink, req.ambr_downlink);
+        assert_eq!(decoded.ambr_uplink, req.ambr_uplink);
+        assert_eq!(decoded.security_encryption, req.security_encryption);
+        assert_eq!(decoded.security_integrity, req.security_integrity);
+        assert!(decoded.bearer == req.bearer);
+        assert_eq!(
+            encode_initial_context_setup_request(&decoded).unwrap(),
             hex(include_str!("../fixtures/s1context-request.hex"))
         );
         let r = ContextResponse {

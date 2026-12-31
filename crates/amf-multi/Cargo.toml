@@ -1,0 +1,26 @@
+[package]
+name="icell-amf-multi"
+version="0.1.0"
+edition="2024"
+license="Apache-2.0"
+publish=false
+description="Bounded multi-UE AMF integration service with shared SMF/PFCP"
+[dependencies]
+icell-config={path="../config"}
+icell-auth={path="../auth"}
+icell-identity={path="../identity"}
+icell-amf-state={path="../amf-state"}
+icell-amf-nas={path="../amf-nas"}
+icell-nas-accept={path="../nas-accept"}
+icell-session={path="../session"}
+icell-smf-session={path="../smf-session"}
+icell-nas-session={path="../nas-session"}
+icell-nas-transport={path="../nas-transport"}
+icell-smf-service={path="../smf-service"}
+icell-upf={path="../upf"}
+icell-pfcp-session={path="../pfcp-session"}
+ran-codec={path="../ran-codec"}
+zeroize="1"
+serde_json="1"
+[target.'cfg(target_os = "linux")'.dependencies]
+ran-transport={path="../ran-transport"}

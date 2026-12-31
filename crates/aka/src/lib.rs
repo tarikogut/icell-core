@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 //! Experimental Milenage and 5G-AKA derivation primitives for an isolated lab.
-//! No subscriber database, SQN management, resynchronization or protocol state.
+//! Includes AUTS MAC-S validation; no subscriber database, SQN management or protocol state.
 
 use aes::cipher::{Block, BlockEncrypt, KeyInit};
 use aes::Aes128;
@@ -222,6 +222,29 @@ pub fn derive_5g(
     })
 }
 
+/// TS 33.102 resynchronisation: AUTS = (SQN_MS xor AK*) || MAC-S,
+/// with all-zero AMF. Recover SQN only after constant-time MAC-S verification.
+/// Caller must bind RAND to an outstanding, single-use authentication vector.
+pub fn verify_auts(
+    k: &[u8; 16],
+    opc: &[u8; 16],
+    rand: &[u8; 16],
+    auts: &[u8; 14],
+) -> Option<[u8; 6]> {
+    let dummy = milenage(k, opc, rand, &[0; 6], &[0; 2]);
+    let mut sqn = [0; 6];
+    for i in 0..6 {
+        sqn[i] = auts[i] ^ dummy.ak_star[i];
+    }
+    let m = milenage(k, opc, rand, &sqn, &[0; 2]);
+    if bool::from(m.mac_s.ct_eq(&auts[6..])) {
+        Some(sqn)
+    } else {
+        sqn.zeroize();
+        None
+    }
+}
+
 /// Fixed-size constant-time comparison (provided by subtle).
 pub fn verify_res_star(expected: &[u8; 16], received: &[u8; 16]) -> bool {
     bool::from(expected.ct_eq(received))
@@ -261,6 +284,20 @@ mod tests {
             autn(&sqn, &amf, &m),
             hex("55f328b43577b9b94a9ffac354dfafb3")
         );
+    }
+    #[test]
+    fn auts_independent_openssl_reference() {
+        // TS35.208 fixture, zero-AMF MAC-S independently calculated using OpenSSL AES.
+        let (k, op, rand, sqn, _) = fixture();
+        let opc = opc(&k, &op);
+        let mut a = hex("ba853f3c123ccf44e93596e355c6");
+        assert_eq!(verify_auts(&k, &opc, &rand, &a), Some(sqn));
+        a[13] ^= 1;
+        assert_eq!(verify_auts(&k, &opc, &rand, &a), None);
+        a[13] ^= 1;
+        let mut wrong = rand;
+        wrong[0] ^= 1;
+        assert_eq!(verify_auts(&k, &opc, &wrong, &a), None);
     }
     #[test]
     fn five_g_independent_reference() {

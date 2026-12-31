@@ -29,11 +29,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("bounded one-UE integration executable: set ICELL_INTEGRATION_TEST=1; production daemon not implemented".into());
     }
     let config = icell_config::Config::from_cli()?;
-    let key = credential("ICELL_TEST_K")?;
-    let opc = credential("ICELL_TEST_OPC")?;
-    let sqn = std::env::var("ICELL_TEST_SQN")?.parse::<u64>()?;
-    let mut amf = Amf::new(&config, *key, *opc, sqn)?;
-    let n3 = if let Some((upf, ran)) = amf.n3_addresses() {
+    let mut amf = if let Ok(addr) = std::env::var("ICELL_AUTH_ADDR") {
+        let token_path = std::env::var("ICELL_AUTH_TOKEN_FILE")?;
+        let token = icell_auth::sbi::Token::from_file(std::path::Path::new(&token_path))
+            .map_err(|_| "invalid AUSF token file")?;
+        let client = icell_auth::sbi::RemoteAuth::new(addr.parse()?, token)
+            .map_err(|_| "invalid trusted AUSF endpoint")?;
+        let supi =
+            icell_identity::Supi::from_imsi(&config.imsi()).map_err(|_| "invalid lab IMSI")?;
+        if client
+            .profile(&supi)
+            .map_err(|_| "AUSF/UDM subscriber lookup denied")?
+            != config.subscriber.dnn
+        {
+            return Err("UDM subscription DNN differs from AMF lab policy".into());
+        }
+        Amf::new_with_auth(&config, Box::new(client))?
+    } else {
+        let key = credential("ICELL_TEST_K")?;
+        let opc = credential("ICELL_TEST_OPC")?;
+        let sqn = std::env::var("ICELL_TEST_SQN")?.parse::<u64>()?;
+        Amf::new(&config, *key, *opc, sqn)?
+    };
+    let external_upf = amf.external_upf();
+    let has_data = amf.n3_addresses().is_some();
+    let n3 = if let Some((upf, ran)) = amf.n3_addresses().filter(|_| !external_upf) {
         let socket = std::net::UdpSocket::bind(upf)?;
         socket.set_read_timeout(Some(Duration::from_secs(30)))?;
         socket.set_write_timeout(Some(Duration::from_secs(2)))?;
@@ -68,7 +88,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return Err("registration confirmation invariant failed".into());
             }
             println!("Verified protected Registration Complete received");
-            if n3.is_none() {
+            if !has_data {
                 std::thread::sleep(Duration::from_secs(3));
                 return Ok(());
             }
@@ -82,6 +102,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!(
                 "N4 PFCP Session Modification accepted (matched RAN F-TEID/QFI, forwarding enabled)"
             );
+            if external_upf {
+                if access.active_manager().is_none() {
+                    return Err("external UPF activation missing".into());
+                }
+                println!(
+                    "Independent PFCP UPF active; bounded integration window for external UE traffic"
+                );
+                // The external UPF and independent DN peer own the actual N3
+                // datagrams. AMF cannot attest the ping; the runner checks both.
+                for _ in 0..5 {
+                    access.heartbeat_n4()?;
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+                access.finish_data()?;
+                println!("Independent N4 PFCP Session Deletion and Association Release accepted");
+                return Ok(());
+            }
             let manager = access.active_manager().ok_or("active session missing")?;
             let (socket, ran) = n3.as_ref().ok_or("N3 socket missing")?;
             for _ in 0..16 {

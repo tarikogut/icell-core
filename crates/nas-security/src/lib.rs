@@ -304,6 +304,29 @@ impl NasSecurity {
         }
         self.protect_frame(plain, 2, true)
     }
+    /// Initial NAS with valid existing native security context, type 1.
+    /// Deliberately only clear mandatory 5GS Service Request or mobility /
+    /// periodic Registration Request (no optional NAS container). UE only.
+    pub fn protect_initial_mobility(&mut self, plain: &[u8]) -> Result<Vec<u8>, Error> {
+        if !self.is_active() || self.role != Role::Ue {
+            return Err(Error::InvalidSecurityState);
+        }
+        check_initial_mobility(plain)?;
+        self.protect_frame(plain, 1, false)
+    }
+    /// AMF verifies type 1 initial mobility NAS against existing COUNT/key.
+    /// This is distinct from normal type 2; no downgrade fallback.
+    pub fn unprotect_initial_mobility(&mut self, packet: &[u8]) -> Result<Vec<u8>, Error> {
+        if !self.is_active() || self.role != Role::Amf {
+            return Err(Error::InvalidSecurityState);
+        }
+        let mut p = self.unprotect_frame(packet, 1, false)?;
+        if let Err(e) = check_initial_mobility(&p) {
+            p.zeroize();
+            return Err(e);
+        }
+        Ok(p)
+    }
     fn protect_frame(
         &mut self,
         plain: &[u8],
@@ -405,6 +428,30 @@ fn check_plain(plain: &[u8]) -> Result<(), Error> {
         return Err(Error::InvalidFrame);
     }
     Ok(())
+}
+
+// TS 24.501 4.4.6: only clear mandatory initial NAS fields are admitted.
+fn check_initial_mobility(plain: &[u8]) -> Result<(), Error> {
+    check_plain(plain)?;
+    match plain[2] {
+        0x4c if plain.len() == 13
+            && plain[4..6] == [0, 7]
+            && plain[6] == 0xf4
+            && plain[3] >> 4 < 7
+            && plain[3] & 15 <= 2 =>
+        {
+            Ok(())
+        }
+        0x41 if plain.len() == 17
+            && plain[4..6] == [0, 11]
+            && plain[6] == 0xf2
+            && plain[3] >> 4 < 7
+            && matches!(plain[3] & 7, 2 | 3) =>
+        {
+            Ok(())
+        }
+        _ => Err(Error::InvalidFrame),
+    }
 }
 
 // TS 24.501 8.2.25/26 mandatory initial SMC structure. Native ngKSI 0..6,

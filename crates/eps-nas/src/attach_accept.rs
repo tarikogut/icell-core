@@ -202,7 +202,9 @@ pub fn decode_attach_accept(packet: &[u8]) -> Result<AttachAccept, Error> {
     Ok(a)
 }
 pub fn encode_attach_complete(a: AttachComplete) -> Result<Vec<u8>, Error> {
-    ebi_pti(a.ebi, a.pti)?;
+    if !(5..=15).contains(&a.ebi) || a.pti != 0 {
+        return Err(Error::Invalid);
+    }
     Ok(vec![0x07, 0x43, 0, 3, (a.ebi << 4) | 2, a.pti, 0xc2])
 }
 pub fn decode_attach_complete(packet: &[u8]) -> Result<AttachComplete, Error> {
@@ -221,7 +223,9 @@ pub fn decode_attach_complete(packet: &[u8]) -> Result<AttachComplete, Error> {
         ebi: esm[0] >> 4,
         pti: esm[1],
     };
-    ebi_pti(a.ebi, a.pti)?;
+    if !(5..=15).contains(&a.ebi) || a.pti != 0 {
+        return Err(Error::Invalid);
+    }
     Ok(a)
 }
 #[cfg(test)]
@@ -261,14 +265,14 @@ mod tests {
                 assert!(decode_attach_accept(&W[..n]).is_err(), "prefix {n}")
             }
         }
-        let complete = [0x07, 0x43, 0, 3, 0x52, 1, 0xc2];
+        let complete = [0x07, 0x43, 0, 3, 0x52, 0, 0xc2];
         assert_eq!(
-            encode_attach_complete(AttachComplete { ebi: 5, pti: 1 }).unwrap(),
+            encode_attach_complete(AttachComplete { ebi: 5, pti: 0 }).unwrap(),
             complete
         );
         assert_eq!(
             decode_attach_complete(&complete).unwrap(),
-            AttachComplete { ebi: 5, pti: 1 }
+            AttachComplete { ebi: 5, pti: 0 }
         );
         for n in 0..complete.len() {
             assert!(decode_attach_complete(&complete[..n]).is_err())

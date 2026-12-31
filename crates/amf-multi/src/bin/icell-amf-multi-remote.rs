@@ -1,0 +1,87 @@
+#[cfg(target_os = "linux")]
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    use icell_amf_multi::remote::RemoteAmf;
+    use icell_identity::Supi;
+    use ran_transport::{
+        RanProtocol,
+        linux::{Config, Listener},
+    };
+    use std::time::Duration;
+    use zeroize::Zeroizing;
+    if std::env::var("ICELL_INTEGRATION_TEST").as_deref() != Ok("1") {
+        return Err("bounded synthetic multi-UE integration endpoint only".into());
+    }
+    fn credential(name: &str) -> Result<Zeroizing<[u8; 16]>, Box<dyn std::error::Error>> {
+        let text = Zeroizing::new(std::env::var(name)?);
+        if text.len() != 32 || !text.is_ascii() {
+            return Err("invalid synthetic key".into());
+        }
+        let mut key = Zeroizing::new([0u8; 16]);
+        for (i, b) in key.iter_mut().enumerate() {
+            *b = u8::from_str_radix(&text[i * 2..i * 2 + 2], 16)?;
+        }
+        Ok(key)
+    }
+    let config = icell_config::Config::from_cli()?;
+    let file = std::env::var("ICELL_MULTI_SUBSCRIBERS_FILE")?;
+    let bytes = std::fs::read(file)?;
+    if bytes.len() > 8192 {
+        return Err("oversize synthetic subscriber fixture".into());
+    }
+    let subscribers: Vec<String> = serde_json::from_slice(&bytes)?;
+    let subscribers = subscribers
+        .iter()
+        .map(|s| Supi::from_imsi(s).map_err(|_| "invalid synthetic IMSI"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let expected = subscribers.len();
+    let k = credential("ICELL_TEST_K")?;
+    let opc = credential("ICELL_TEST_OPC")?;
+    let sqn = std::env::var("ICELL_TEST_SQN")?.parse::<u64>()?;
+    let smf_addr = std::env::var("ICELL_SMF_ADDR")?.parse()?;
+    let token = icell_smf_service::Token::from_file(std::path::Path::new(&std::env::var(
+        "ICELL_SMF_TOKEN_FILE",
+    )?))?;
+    let smf = icell_smf_service::Client::new(smf_addr, token)?;
+    let mut amf = RemoteAmf::new(&config, subscribers, *k, *opc, sqn, smf)?;
+    let listener = Listener::bind(
+        config.listen.amf_ngap,
+        Config {
+            timeout: Duration::from_secs(15),
+            ..Config::new(RanProtocol::Ngap)
+        },
+    )?;
+    println!(
+        "iCell multi-UE AMF with independent SMF ready on {} for {expected} synthetic subscribers",
+        listener.local_addr()?
+    );
+    let mut assoc = listener.accept()?;
+    for _ in 0..(expected * 16 + 4) {
+        let record = assoc.recv()?;
+        let output = amf.handle(record.stream, &record.payload)?;
+        if !output.payload.is_empty() {
+            assoc.send(output.stream, &output.payload)?;
+        }
+        println!(
+            "AMF status {:?} UE {:?}; registered {} active {}",
+            output.status,
+            output.amf_ue_id,
+            amf.registered_count(),
+            amf.active_count()
+        );
+        if amf.active_count() == expected {
+            println!("All {expected} distinct UE sessions concurrently active");
+            for _ in 0..8 {
+                amf.heartbeat()?;
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            amf.finish_all()?;
+            println!("All {expected} PFCP sessions deleted; association released");
+            return Ok(());
+        }
+    }
+    Err("multi-UE message limit exceeded".into())
+}
+#[cfg(not(target_os = "linux"))]
+fn main() {
+    eprintln!("Linux SCTP required");
+}

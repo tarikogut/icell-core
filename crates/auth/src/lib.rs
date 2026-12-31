@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
-//! In-memory, transport-independent UDM/ARPF and AUSF challenge lifecycle.
-//! TS 33.501 §6.1.3.2 and Annex A; TS 29.509 and 29.503 SBI adapters are future work.
-//! Only explicitly enabled null-SUCI synthetic labs. No real credentials, persistent SQN,
-//! SIDF/ECIES, AUTS resynchronization, distributed storage or live services.
+//! Synthetic UDM/ARPF and AUSF challenge lifecycle. TS 33.501 §6.1.3.2 and Annex A.
+//! In-memory fixture and opt-in durable PostgreSQL/loopback SBI lab backend.
+//! Durable backend supports bounded forward-only AUTS resynchronization.
+//! No real credentials, SIDF/ECIES or live carrier services.
 
 use icell_aka::{autn, derive_5g, milenage, verify_res_star, FiveGKeys};
 use icell_identity::{Suci, Supi};
@@ -11,6 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 use zeroize::Zeroize;
+pub mod pg;
+pub mod sbi;
 
 const MAX_SQN: u64 = (1 << 48) - 1;
 const FIVE_G_AMF: [u8; 2] = [0x80, 0x00]; // separation bit set for 5G AKA
@@ -35,6 +37,24 @@ pub enum Error {
     ExpiredChallenge,
     AuthenticationFailed,
     DerivationFailed,
+    BackendUnavailable,
+    ResyncDenied,
+}
+
+// Lab policy: no rewind, move forward at least one 32-entry IND window
+// relative to validated SQN_MS. Limit arbitrary leaps and fail closed at exhaustion.
+fn resync_next(current: u64, sqn_ms: [u8; 6]) -> Result<u64, Error> {
+    let mut b = [0; 8];
+    b[2..].copy_from_slice(&sqn_ms);
+    let peer = u64::from_be_bytes(b);
+    let next = current.max(peer.checked_add(32).ok_or(Error::SqnExhausted)?);
+    if next > MAX_SQN {
+        return Err(Error::SqnExhausted);
+    }
+    if next - current > (1 << 24) {
+        return Err(Error::ResyncDenied);
+    }
+    Ok(next)
 }
 
 /// Subscriber provisioning record, intentionally no Debug/Clone.
@@ -302,6 +322,16 @@ mod tests {
     }
 
     #[test]
+    fn forward_only_resync_policy() {
+        fn sqn(n: u64) -> [u8; 6] {
+            n.to_be_bytes()[2..].try_into().unwrap()
+        }
+        assert_eq!(resync_next(2, sqn(0)), Ok(32));
+        assert_eq!(resync_next(99, sqn(0)), Ok(99));
+        assert_eq!(resync_next(1, sqn(1 << 24)), Err(Error::ResyncDenied));
+        assert_eq!(resync_next(MAX_SQN, sqn(MAX_SQN)), Err(Error::SqnExhausted));
+    }
+    #[test]
     fn success_and_replay_rejected() {
         let now = Instant::now();
         let mut service = service(true, 7);
@@ -384,5 +414,33 @@ mod tests {
             service.begin_at(&suci(), SNN, RAND, now),
             Err(Error::SqnExhausted)
         ));
+    }
+}
+
+/// Narrow SEAF client contract; both local and authenticated remote backends.
+pub trait AuthBackend {
+    fn begin(&mut self, suci: &Suci, serving_network: &str) -> Result<Challenge, Error>;
+    fn finish(&mut self, id: ChallengeId, res_star: &[u8; 16]) -> Result<Authenticated, Error>;
+    fn cancel(&mut self, id: ChallengeId) -> bool;
+    /// Optional resynchronisation; fail closed when backend does not support it.
+    fn resync(
+        &mut self,
+        id: ChallengeId,
+        _rand: &[u8; 16],
+        _auts: &[u8; 14],
+    ) -> Result<Challenge, Error> {
+        self.cancel(id);
+        Err(Error::ResyncDenied)
+    }
+}
+impl AuthBackend for AuthService {
+    fn begin(&mut self, suci: &Suci, snn: &str) -> Result<Challenge, Error> {
+        AuthService::begin(self, suci, snn)
+    }
+    fn finish(&mut self, id: ChallengeId, res: &[u8; 16]) -> Result<Authenticated, Error> {
+        AuthService::finish(self, id, res)
+    }
+    fn cancel(&mut self, id: ChallengeId) -> bool {
+        AuthService::cancel(self, id)
     }
 }

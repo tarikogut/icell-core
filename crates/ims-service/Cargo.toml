@@ -15,7 +15,13 @@ subtle = "2.6"
 zeroize = "1.8"
 tokio = { version = "1", features = ["net","time","rt","macros"] }
 
+icell-rtp = { path = "../rtp" }
+icell-msrp = { path = "../msrp" }
+icell-session = { path = "../session" }
+icell-upf-packet = { path = "../upf-packet" }
+icell-gtpu = { path = "../gtpu" }
+
 [dev-dependencies]
 icell-hss-pg = { path = "../hss-pg" }
 tokio-postgres = "0.7.19"
-icell-rtp = { path = "../rtp" }
+icell-identity = { path = "../identity" }

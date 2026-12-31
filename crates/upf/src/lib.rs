@@ -1,0 +1,498 @@
+//! Persistent isolated IPv4 UPF service; strict N4/N3 and local IP-packet adapter.
+//! No host packet routes or Internet forwarding.
+#![forbid(unsafe_code)]
+pub mod association;
+pub mod client;
+use association::{Association, Body};
+use icell_gtpu::{Direction, Extension, Kind, Packet, PDU_SESSION_CONTAINER};
+use icell_pfcp::{Header, Heartbeat, HeartbeatKind};
+use icell_pfcp_session as pfcp;
+use serde::Deserialize;
+use std::{
+    collections::BTreeSet,
+    fmt, io,
+    net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket},
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
+
+const MAX_INNER: usize = 1500;
+const MAX_GTP: usize = MAX_INNER + 16;
+#[derive(Debug)]
+pub enum Error {
+    Io(io::Error),
+    Wire,
+    Unauthorized,
+    State,
+    Correlation,
+    Rejected,
+    RecoveryChanged,
+    MalformedIp,
+    Limit,
+    Codec(pfcp::Error),
+}
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "UPF: {self:?}")
+    }
+}
+impl std::error::Error for Error {}
+impl From<io::Error> for Error {
+    fn from(e: io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+impl From<pfcp::Error> for Error {
+    fn from(e: pfcp::Error) -> Self {
+        Self::Codec(e)
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub n4_bind: SocketAddrV4,
+    pub cp_peer: SocketAddrV4,
+    pub n3_bind: SocketAddrV4,
+    pub ran_peer: SocketAddrV4,
+    /// Explicit isolated packet-adapter transport, not standardized N6 UDP framing.
+    pub dn_bind: SocketAddrV4,
+    pub dn_peer: SocketAddrV4,
+    pub allowed_ue: Vec<Ipv4Addr>,
+    pub dn_ipv4: Ipv4Addr,
+    pub max_sessions: usize,
+    pub max_transactions: usize,
+    pub peer_timeout_ms: u64,
+    pub recovery_timestamp: u32,
+}
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Counters {
+    pub accepted_n4: u64,
+    pub rejected_n4: u64,
+    pub uplink: u64,
+    pub downlink: u64,
+    pub rejected_data: u64,
+}
+pub struct Daemon {
+    cfg: Config,
+    n4: UdpSocket,
+    n3: UdpSocket,
+    dn: UdpSocket,
+    state: pfcp::SessionTable,
+    installed: BTreeSet<u64>,
+    peer_recovery: Option<u32>,
+    last_seen: Option<Instant>,
+    setup_cache: Option<(Vec<u8>, Vec<u8>)>,
+    counters: Counters,
+}
+fn is_local(a: SocketAddrV4) -> bool {
+    a.ip().is_loopback() && a.port() != 0
+}
+fn inner_peer(ip: Ipv4Addr) -> bool {
+    ip.is_private() || ip.is_documentation()
+}
+fn addr(socket: &UdpSocket) -> Result<SocketAddrV4, Error> {
+    match socket.local_addr()? {
+        SocketAddr::V4(a) => Ok(a),
+        _ => Err(Error::Unauthorized),
+    }
+}
+impl Daemon {
+    pub fn bind(cfg: Config) -> Result<Self, Error> {
+        if !cfg.n4_bind.ip().is_loopback()
+            || !cfg.n3_bind.ip().is_loopback()
+            || !cfg.dn_bind.ip().is_loopback()
+            || !is_local(cfg.cp_peer)
+            || !is_local(cfg.ran_peer)
+            || !is_local(cfg.dn_peer)
+            || !inner_peer(cfg.dn_ipv4)
+            || cfg.allowed_ue.contains(&cfg.dn_ipv4)
+            || !(1000..=120_000).contains(&cfg.peer_timeout_ms)
+            || cfg.allowed_ue.iter().any(|ip| !ip.is_private())
+        {
+            return Err(Error::Unauthorized);
+        }
+        let n4 = UdpSocket::bind(cfg.n4_bind)?;
+        let n3 = UdpSocket::bind(cfg.n3_bind)?;
+        let dn = UdpSocket::bind(cfg.dn_bind)?;
+        for socket in [&n4, &n3, &dn] {
+            socket.set_nonblocking(true)?;
+        }
+        if addr(&n4)? == cfg.cp_peer || addr(&n3)? == cfg.ran_peer || addr(&dn)? == cfg.dn_peer {
+            return Err(Error::Unauthorized);
+        }
+        let state = Self::table(&cfg, *addr(&n4)?.ip(), *addr(&n3)?.ip())?;
+        Ok(Self {
+            cfg,
+            n4,
+            n3,
+            dn,
+            state,
+            installed: BTreeSet::new(),
+            peer_recovery: None,
+            last_seen: None,
+            setup_cache: None,
+            counters: Counters::default(),
+        })
+    }
+    fn table(
+        cfg: &Config,
+        node: Ipv4Addr,
+        local_n3: Ipv4Addr,
+    ) -> Result<pfcp::SessionTable, Error> {
+        Ok(pfcp::SessionTable::new(
+            node,
+            pfcp::PeerPolicy {
+                cp_peer: cfg.cp_peer,
+                allowed_ue: cfg.allowed_ue.clone(),
+                local_tunnels: vec![local_n3],
+                remote_tunnels: vec![*cfg.ran_peer.ip()],
+            },
+            cfg.max_sessions,
+            cfg.max_transactions,
+        )?)
+    }
+    pub fn addresses(&self) -> Result<(SocketAddrV4, SocketAddrV4, SocketAddrV4), Error> {
+        Ok((addr(&self.n4)?, addr(&self.n3)?, addr(&self.dn)?))
+    }
+    pub fn counters(&self) -> Counters {
+        self.counters
+    }
+    pub fn session_count(&self) -> usize {
+        self.state.len()
+    }
+    fn reset(&mut self) -> Result<(), Error> {
+        self.state = Self::table(&self.cfg, *addr(&self.n4)?.ip(), *addr(&self.n3)?.ip())?;
+        self.installed.clear();
+        self.peer_recovery = None;
+        self.last_seen = None;
+        self.setup_cache = None;
+        Ok(())
+    }
+    fn expire(&mut self) -> Result<(), Error> {
+        if self
+            .last_seen
+            .is_some_and(|t| t.elapsed() >= Duration::from_millis(self.cfg.peer_timeout_ms))
+        {
+            self.reset()?;
+        }
+        Ok(())
+    }
+    pub fn handle_n4(&mut self, source: SocketAddrV4, wire: &[u8]) -> Result<Vec<u8>, Error> {
+        self.expire()?;
+        if source != self.cfg.cp_peer {
+            return Err(Error::Unauthorized);
+        }
+        let (h, _) = Header::decode(wire).map_err(|_| Error::Wire)?;
+        match h.message_type {
+            association::SETUP_REQUEST => {
+                if let Some((old, response)) = &self.setup_cache {
+                    if old == wire {
+                        return Ok(response.clone());
+                    }
+                }
+                let a = Association::decode(wire)?;
+                let Body::SetupRequest { node, recovery } = a.body else {
+                    return Err(Error::Wire);
+                };
+                if node != *source.ip() {
+                    return Err(Error::Unauthorized);
+                }
+                // New association replaces all previous sessions per 29.244.
+                self.reset()?;
+                self.peer_recovery = Some(recovery);
+                self.last_seen = Some(Instant::now());
+                let response = Association {
+                    sequence: h.sequence,
+                    body: Body::SetupResponse {
+                        node: *addr(&self.n4)?.ip(),
+                        cause: 1,
+                        recovery: self.cfg.recovery_timestamp,
+                    },
+                }
+                .encode()?;
+                self.setup_cache = Some((wire.to_vec(), response.clone()));
+                Ok(response)
+            }
+            1 => {
+                let heartbeat = Heartbeat::decode(wire).map_err(|_| Error::Wire)?;
+                if heartbeat.kind != HeartbeatKind::Request {
+                    return Err(Error::Wire);
+                }
+                if self
+                    .peer_recovery
+                    .is_some_and(|old| old != heartbeat.recovery_timestamp)
+                {
+                    self.reset()?;
+                }
+                if self.peer_recovery.is_some() {
+                    self.last_seen = Some(Instant::now());
+                }
+                heartbeat
+                    .response(self.cfg.recovery_timestamp)
+                    .and_then(|x| x.encode())
+                    .map_err(|_| Error::Wire)
+            }
+            association::RELEASE_REQUEST => {
+                let a = Association::decode(wire)?;
+                let Body::ReleaseRequest { node } = a.body else {
+                    return Err(Error::Wire);
+                };
+                if node != *source.ip() {
+                    return Err(Error::Unauthorized);
+                }
+                self.reset()?;
+                Association {
+                    sequence: h.sequence,
+                    body: Body::ReleaseResponse {
+                        node: *addr(&self.n4)?.ip(),
+                        cause: 1,
+                    },
+                }
+                .encode()
+            }
+            50 | 52 | 54 => {
+                if self.peer_recovery.is_none() {
+                    return Err(Error::State);
+                }
+                let req = pfcp::SessionRequest::decode(wire)?;
+                let bytes = self.state.handle(source, wire)?;
+                let response = pfcp::SessionResponse::decode(&bytes)?;
+                match (&req.body, &response.body) {
+                    (
+                        pfcp::RequestBody::Establish { .. },
+                        pfcp::ResponseBody::Established {
+                            cause: pfcp::Cause::Accepted,
+                            up: Some(up),
+                            ..
+                        },
+                    ) => {
+                        if self.state.session(up.seid).is_some() {
+                            self.installed.insert(up.seid);
+                        }
+                    }
+                    (
+                        pfcp::RequestBody::Delete { up_seid },
+                        pfcp::ResponseBody::Deleted {
+                            cause: pfcp::Cause::Accepted,
+                            ..
+                        },
+                    ) => {
+                        self.installed.remove(up_seid);
+                    }
+                    _ => {}
+                }
+                self.last_seen = Some(Instant::now());
+                Ok(bytes)
+            }
+            _ => Err(Error::Wire),
+        }
+    }
+    fn association_alive(&self) -> bool {
+        self.peer_recovery.is_some()
+            && self
+                .last_seen
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(self.cfg.peer_timeout_ms))
+    }
+    fn forwarding(&self, pdr: &pfcp::Pdr, rules: &pfcp::Rules) -> Result<pfcp::Action, Error> {
+        Ok(rules
+            .fars
+            .iter()
+            .find(|f| f.id == pdr.far_id)
+            .ok_or(Error::State)?
+            .action
+            .clone())
+    }
+    pub fn uplink(&self, source: SocketAddrV4, wire: &[u8]) -> Result<Vec<u8>, Error> {
+        if source != self.cfg.ran_peer || !self.association_alive() {
+            return Err(Error::Unauthorized);
+        }
+        let p = Packet::decode(wire).map_err(|_| Error::Wire)?;
+        if p.kind != Kind::GPdu
+            || p.sequence.is_some()
+            || p.n_pdu.is_some()
+            || p.extensions.len() != 1
+            || p.extensions[0].kind != PDU_SESSION_CONTAINER
+            || p.encode().map_err(|_| Error::Wire)? != wire
+        {
+            return Err(Error::Wire);
+        }
+        let info = p.extensions[0]
+            .session_info()
+            .map_err(|_| Error::Wire)?
+            .ok_or(Error::Wire)?;
+        if info.direction != Direction::Uplink || info.reflective_qos {
+            return Err(Error::Unauthorized);
+        }
+        let (src, dst) = ipv4(p.payload)?;
+        if dst != self.cfg.dn_ipv4 {
+            return Err(Error::Unauthorized);
+        }
+        let local_n3 = *addr(&self.n3)?.ip();
+        for id in &self.installed {
+            let s = self.state.session(*id).ok_or(Error::State)?;
+            for pdr in &s.rules.pdrs {
+                if pdr.pdi.source == pfcp::Interface::Access
+                    && pdr.pdi.ue == pfcp::UeAddress::Source(src)
+                    && pdr.pdi.fteid
+                        == Some(pfcp::FTeid {
+                            teid: p.teid,
+                            ipv4: local_n3,
+                        })
+                    && pdr.pdi.qfi == Some(info.qfi)
+                    && pdr.outer_removal
+                {
+                    if self.forwarding(pdr, &s.rules)?
+                        != (pfcp::Action::Forward {
+                            destination: pfcp::Interface::Core,
+                            outer: None,
+                        })
+                    {
+                        return Err(Error::Unauthorized);
+                    }
+                    return Ok(p.payload.to_vec());
+                }
+            }
+        }
+        Err(Error::Unauthorized)
+    }
+    pub fn downlink(&self, source: SocketAddrV4, inner: &[u8]) -> Result<Vec<u8>, Error> {
+        if source != self.cfg.dn_peer || !self.association_alive() {
+            return Err(Error::Unauthorized);
+        }
+        let (src, dst) = ipv4(inner)?;
+        if src != self.cfg.dn_ipv4 {
+            return Err(Error::Unauthorized);
+        }
+        for id in &self.installed {
+            let s = self.state.session(*id).ok_or(Error::State)?;
+            for pdr in &s.rules.pdrs {
+                if pdr.pdi.source != pfcp::Interface::Core
+                    || pdr.pdi.ue != pfcp::UeAddress::Destination(dst)
+                    || pdr.pdi.fteid.is_some()
+                    || pdr.outer_removal
+                {
+                    continue;
+                }
+                let qfi = pdr.pdi.qfi.ok_or(Error::State)?;
+                let pfcp::Action::Forward {
+                    destination: pfcp::Interface::Access,
+                    outer: Some(outer),
+                } = self.forwarding(pdr, &s.rules)?
+                else {
+                    return Err(Error::Unauthorized);
+                };
+                if outer.ipv4 != *self.cfg.ran_peer.ip() {
+                    return Err(Error::Unauthorized);
+                }
+                let content = [0, qfi];
+                return Packet {
+                    kind: Kind::GPdu,
+                    teid: outer.teid,
+                    sequence: None,
+                    n_pdu: None,
+                    extensions: vec![Extension {
+                        kind: PDU_SESSION_CONTAINER,
+                        content: &content,
+                    }],
+                    payload: inner,
+                }
+                .encode()
+                .map_err(|_| Error::Wire);
+            }
+        }
+        Err(Error::Unauthorized)
+    }
+    /// Process at most one datagram per plane, so malicious traffic on one
+    /// plane cannot starve the other. Rejected requests never leave a socket.
+    pub fn poll(&mut self) -> Result<bool, Error> {
+        self.expire()?;
+        let mut work = false;
+        let mut buf = [0u8; pfcp::MAX_SESSION_PACKET + 1];
+        if let Some((n, src)) = read(&self.n4, &mut buf)? {
+            work = true;
+            match self.handle_n4(src, &buf[..n]) {
+                Ok(reply) => {
+                    if self.n4.send_to(&reply, src)? != reply.len() {
+                        return Err(Error::Wire);
+                    }
+                    self.counters.accepted_n4 += 1;
+                }
+                Err(_) => {
+                    self.counters.rejected_n4 += 1;
+                }
+            }
+        }
+        let mut buf = [0u8; MAX_GTP + 1];
+        if let Some((n, src)) = read(&self.n3, &mut buf)? {
+            work = true;
+            match self.uplink(src, &buf[..n]) {
+                Ok(inner) => {
+                    if self.dn.send_to(&inner, self.cfg.dn_peer)? != inner.len() {
+                        return Err(Error::Wire);
+                    }
+                    self.counters.uplink += 1;
+                }
+                Err(_) => {
+                    self.counters.rejected_data += 1;
+                }
+            }
+        }
+        let mut buf = [0u8; MAX_INNER + 1];
+        if let Some((n, src)) = read(&self.dn, &mut buf)? {
+            work = true;
+            match self.downlink(src, &buf[..n]) {
+                Ok(wire) => {
+                    if self.n3.send_to(&wire, self.cfg.ran_peer)? != wire.len() {
+                        return Err(Error::Wire);
+                    }
+                    self.counters.downlink += 1;
+                }
+                Err(_) => {
+                    self.counters.rejected_data += 1;
+                }
+            }
+        }
+        Ok(work)
+    }
+    pub fn serve(&mut self, stop: &AtomicBool) -> Result<(), Error> {
+        while !stop.load(Ordering::Acquire) {
+            if !self.poll()? {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+        self.reset()
+    }
+}
+fn read(socket: &UdpSocket, buf: &mut [u8]) -> Result<Option<(usize, SocketAddrV4)>, Error> {
+    match socket.recv_from(buf) {
+        Ok((n, SocketAddr::V4(src))) => Ok(Some((n, src))),
+        Ok(_) => Err(Error::Unauthorized),
+        Err(e) if e.kind() == io::ErrorKind::WouldBlock => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+fn ipv4(bytes: &[u8]) -> Result<(Ipv4Addr, Ipv4Addr), Error> {
+    if !(20..=MAX_INNER).contains(&bytes.len())
+        || bytes[0] != 0x45
+        || usize::from(u16::from_be_bytes([bytes[2], bytes[3]])) != bytes.len()
+        || u16::from_be_bytes([bytes[6], bytes[7]]) & 0xbfff != 0
+        || bytes[8] == 0
+    {
+        return Err(Error::MalformedIp);
+    }
+    let mut sum: u32 = bytes[..20]
+        .chunks_exact(2)
+        .map(|b| u32::from(u16::from_be_bytes([b[0], b[1]])))
+        .sum();
+    while sum >> 16 != 0 {
+        sum = (sum & 65535) + (sum >> 16);
+    }
+    if sum != 65535 {
+        return Err(Error::MalformedIp);
+    }
+    Ok((
+        Ipv4Addr::new(bytes[12], bytes[13], bytes[14], bytes[15]),
+        Ipv4Addr::new(bytes[16], bytes[17], bytes[18], bytes[19]),
+    ))
+}

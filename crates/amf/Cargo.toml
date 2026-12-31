@@ -18,6 +18,7 @@ icell-session = { path = "../session" }
 icell-smf-session = { path = "../smf-session" }
 icell-nas-session = { path = "../nas-session" }
 icell-pfcp-session = { path = "../pfcp-session" }
+icell-upf = { path = "../upf" }
 [target.'cfg(target_os = "linux")'.dependencies]
 ran-transport = { path = "../ran-transport" }
 icell-upf-n3 = { path = "../upf-n3" }

@@ -316,7 +316,13 @@ impl PolicyEngine {
             }
             _ => return Err(Error::Invalid),
         }
-        Ok(s.decision())
+        let mut decision = s.decision();
+        // Full-state refresh explicitly repeats the voice removal until a new
+        // grant exists, so a lost HTTP response cannot leave stale QoS installed.
+        if s.profile.ims && s.voice.is_none() {
+            decision["pccRules"] = json!({"voice-media": null});
+        }
+        Ok(decision)
     }
     /// Trusted internal AF authorization; NEVER a caller-controlled Npcf JSON field.
     pub fn authorize_voice(

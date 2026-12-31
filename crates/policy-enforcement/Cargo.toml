@@ -1,0 +1,16 @@
+[package]
+name = "icell-policy-enforcement"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "PCF/SMF-correlated QER PFCP codec and local QFI rate gate"
+[dependencies]
+icell-pcf-client = { path = "../pcf-client" }
+icell-pfcp = { path = "../pfcp" }
+icell-pfcp-session = { path = "../pfcp-session" }
+icell-session = { path = "../session" }
+icell-gtpu = { path = "../gtpu" }
+[dev-dependencies]
+icell-pcf = { path = "../pcf" }
+icell-identity = { path = "../identity" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time"] }

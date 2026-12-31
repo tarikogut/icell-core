@@ -19,6 +19,7 @@ const MAX_REQUESTS: usize = 32;
 pub const OK: u32 = 0;
 pub const INVALID_BIND_STATE: u32 = 4;
 pub const BIND_FAILED: u32 = 13;
+pub const SYSTEM_ERROR: u32 = 8;
 pub const INVALID_SOURCE: u32 = 10;
 pub const INVALID_DESTINATION: u32 = 11;
 const RESPONSE: u32 = 0x8000_0000;
@@ -159,7 +160,7 @@ impl<'a> Cursor<'a> {
         Ok(())
     }
 }
-fn validate_message(m: &ShortMessage) -> Result<(), Error> {
+pub fn validate_message(m: &ShortMessage) -> Result<(), Error> {
     if !address(&m.source)
         || !address(&m.destination)
         || m.payload.is_empty()
@@ -438,6 +439,52 @@ pub async fn serve_next(
     policy: &Policy,
     delivery: Option<ShortMessage>,
 ) -> Result<usize, Error> {
+    serve_next_with_sink(
+        listener,
+        policy,
+        delivery,
+        "local-session",
+        &mut LocalSink(0),
+    )
+    .await
+}
+/// Trusted submission persistence adapter. A stable session reference is
+/// supplied by the application, not the SMPP wire; sequence is scoped to it.
+#[allow(async_fn_in_trait)]
+pub trait SubmissionSink {
+    async fn submit(
+        &mut self,
+        account: &str,
+        session_reference: &str,
+        sequence: u32,
+        message: &ShortMessage,
+    ) -> Result<String, Error>;
+}
+struct LocalSink(usize);
+impl SubmissionSink for LocalSink {
+    async fn submit(
+        &mut self,
+        _: &str,
+        _: &str,
+        _: u32,
+        _: &ShortMessage,
+    ) -> Result<String, Error> {
+        self.0 += 1;
+        Ok(format!("local-{}", self.0))
+    }
+}
+/// A successful submit_sm_resp is written only after the trusted backend
+/// returns an accepted durable ID. Out of band session correlation is required.
+pub async fn serve_next_with_sink<S: SubmissionSink>(
+    listener: &TcpListener,
+    policy: &Policy,
+    delivery: Option<ShortMessage>,
+    session_reference: &str,
+    sink: &mut S,
+) -> Result<usize, Error> {
+    if session_reference.is_empty() || !ascii(session_reference, 128) {
+        return Err(Error::Field);
+    }
     validate_policy(policy, delivery.as_ref())?;
     if listener.local_addr()?.ip() != Ipv4Addr::LOCALHOST {
         return Err(Error::Peer);
@@ -487,8 +534,18 @@ pub async fn serve_next(
                     write_pdu(&mut s, &p.reply(status, Body::Empty)).await?;
                     continue;
                 }
+                let message_id = match sink
+                    .submit(&policy.system_id, session_reference, p.sequence, m)
+                    .await
+                {
+                    Ok(id) if !id.is_empty() && ascii(&id, 64) => id,
+                    _ => {
+                        write_pdu(&mut s, &p.reply(SYSTEM_ERROR, Body::Empty)).await?;
+                        continue;
+                    }
+                };
                 accepted += 1;
-                write_pdu(&mut s, &p.reply(OK, Body::Id(format!("local-{accepted}")))).await?;
+                write_pdu(&mut s, &p.reply(OK, Body::Id(message_id))).await?;
                 if let Some(mo) = queued.take() {
                     let d = Pdu::request(Command::DeliverSm, 0x7000_0001, Body::Deliver(mo));
                     write_pdu(&mut s, &d).await?;

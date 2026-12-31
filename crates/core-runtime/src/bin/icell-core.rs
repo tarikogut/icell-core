@@ -39,14 +39,15 @@ async fn main() -> io::Result<()> {
     let health = TcpListener::bind(c.listen.runtime_health).await?;
     eprintln!("iCell core integration runtime: PLMN {}-{}; NRF, CHF, HSS S6a/Cx, OCS; persistent PostgreSQL; readiness {}",c.network.mcc,c.network.mnc,c.listen.runtime_health);
     eprintln!("Other core NFs remain separately implemented/planned; no complete-operator readiness claim. No auto-funding or subscriber keys.");
+    let telemetry = icell_core_runtime::telemetry::Telemetry::started();
     tokio::select! {
        result=shutdown()=>{result?;eprintln!("iCell stop signal received");Ok(())}
        result=icell_nrf_sbi::serve(nrf)=>result,
        result=icell_chf_sbi::serve_with_plmn(chf_sock,chf,&c.network.mcc,&c.network.mnc)=>result,
-       result=serve_hss(s6a,Application::S6a,&repo,&store)=>result,
-       result=serve_hss(cx,Application::Cx,&repo,&store)=>result,
-       result=serve_ocs(ocs_sock,&mut ocs,&store)=>result,
-       result=readiness(health,&probe,&store)=>result,
+       result=serve_hss(s6a,Application::S6a,&repo,&store,&telemetry)=>result,
+       result=serve_hss(cx,Application::Cx,&repo,&store,&telemetry)=>result,
+       result=serve_ocs(ocs_sock,&mut ocs,&store,&telemetry)=>result,
+       result=readiness(health,&probe,&store,&telemetry)=>result,
        result=watch_config(source.path().map(|p|p.to_path_buf()),&store)=>result,
     }
 }
@@ -58,9 +59,12 @@ async fn serve_hss(
     application: Application,
     repo: &icell_hss_pg::HssRepository,
     store: &ReloadStore,
+    telemetry: &icell_core_runtime::telemetry::Telemetry,
 ) -> io::Result<()> {
     loop {
         let (socket, _) = listener.accept().await?;
+        let service = if application == Application::Cx { 3 } else { 2 };
+        telemetry.connection(service, false);
         let snapshot = store.snapshot()?;
         let c = &snapshot.config;
         let d = &c.diameter;
@@ -97,6 +101,7 @@ async fn serve_hss(
         .await
         .is_err()
         {
+            telemetry.connection(service, true);
             eprintln!("HSS peer connection rejected or interrupted");
         }
     }
@@ -105,9 +110,11 @@ async fn serve_ocs(
     listener: TcpListener,
     engine: &mut icell_charging_pg::PgEngine,
     store: &ReloadStore,
+    telemetry: &icell_core_runtime::telemetry::Telemetry,
 ) -> io::Result<()> {
     loop {
         let (socket, _) = listener.accept().await?;
+        telemetry.connection(4, false);
         let snapshot = store.snapshot()?;
         let c = &snapshot.config;
         let d = &c.diameter;
@@ -127,6 +134,7 @@ async fn serve_ocs(
             .await
             .is_err()
         {
+            telemetry.connection(4, true);
             eprintln!("OCS peer connection rejected or interrupted");
         }
     }

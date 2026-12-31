@@ -1,0 +1,10 @@
+[package]
+name = "icell-sip-interconnect"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+ims-sip = { path = "../ims-sip" }
+tokio = { version = "1", features = ["net","io-util","time","rt","macros"] }

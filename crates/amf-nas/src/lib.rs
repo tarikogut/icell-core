@@ -4,7 +4,7 @@
 //! retransmission, roaming, real GUTI allocation or real subscriber storage.
 
 use icell_amf_state::{Action, AttemptId, RegistrationMachine, State, VerifiedOutcome};
-use icell_auth::{AuthService, ChallengeId};
+use icell_auth::{AuthBackend, ChallengeId};
 use icell_identity::{MobileIdentity, Supi};
 use icell_nas_accept::RegistrationAccept;
 use icell_nas_auth::{self as nas, AuthenticationRequest, Message, NgKsi, SecurityModeCommand};
@@ -36,7 +36,8 @@ pub enum Error {
 #[derive(Default)]
 pub struct Controller {
     workflow: RegistrationMachine,
-    pending: Option<(AttemptId, ChallengeId)>,
+    pending: Option<(AttemptId, ChallengeId, [u8; 16], [u8; 16], Supi)>,
+    resync_attempted: bool,
     security: Option<NasSecurity>,
     capabilities: Vec<u8>,
     authenticated_supi: Option<Supi>,
@@ -104,7 +105,7 @@ impl Controller {
 
     pub fn begin(
         &mut self,
-        auth: &mut AuthService,
+        auth: &mut dyn AuthBackend,
         packet: &[u8],
         serving_network: &str,
     ) -> Result<Vec<u8>, Error> {
@@ -149,7 +150,15 @@ impl Controller {
                 return Err(Error::Authentication(e));
             }
         };
-        self.pending = Some((attempt, challenge.id));
+        let expected_supi = suci.resolve_null().map_err(Error::Identity)?;
+        self.resync_attempted = false;
+        self.pending = Some((
+            attempt,
+            challenge.id,
+            challenge.rand,
+            challenge.hxres_star,
+            expected_supi,
+        ));
         self.capabilities = caps.to_vec();
         self.initial_registration = Some(Zeroizing::new(packet.to_vec()));
         nas::encode(&Message::AuthenticationRequest(AuthenticationRequest {
@@ -163,13 +172,35 @@ impl Controller {
 
     pub fn authentication_response(
         &mut self,
-        auth: &mut AuthService,
+        auth: &mut dyn AuthBackend,
         packet: &[u8],
     ) -> Result<Vec<u8>, Error> {
-        let (attempt, challenge) = self.pending.ok_or(Error::UnexpectedMessage)?;
+        let (attempt, challenge, rand, hxres, expected_supi) =
+            self.pending.clone().ok_or(Error::UnexpectedMessage)?;
         let msg = nas::decode(packet).map_err(Error::NasCodec)?;
         let Message::AuthenticationResponse(response) = msg else {
-            if let Message::AuthenticationFailure(_) = msg {
+            if let Message::AuthenticationFailure(failure) = msg {
+                if failure.cause == 21 && !self.resync_attempted {
+                    self.resync_attempted = true;
+                    if let Some(auts) = failure.auts {
+                        match auth.resync(challenge, &rand, &auts) {
+                            Ok(c) if c.id != challenge && c.rand != rand => {
+                                self.pending =
+                                    Some((attempt, c.id, c.rand, c.hxres_star, expected_supi));
+                                return nas::encode(&Message::AuthenticationRequest(
+                                    AuthenticationRequest {
+                                        ngksi: KSI,
+                                        abba: &ABBA,
+                                        rand: c.rand,
+                                        autn: c.autn,
+                                    },
+                                ))
+                                .map_err(Error::NasCodec);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
                 auth.cancel(challenge);
                 self.pending = None;
                 self.initial_registration = None;
@@ -180,6 +211,16 @@ impl Controller {
             return Err(Error::UnexpectedMessage);
         };
         self.pending = None;
+        if !icell_aka::verify_res_star(&hxres, &icell_aka::hres_star(&rand, &response.res_star)) {
+            auth.cancel(challenge);
+            self.initial_registration = None;
+            let _ = self
+                .workflow
+                .authentication_verified(attempt, VerifiedOutcome::Failure);
+            return Err(Error::Authentication(
+                icell_auth::Error::AuthenticationFailed,
+            ));
+        }
         let authenticated = match auth.finish(challenge, &response.res_star) {
             Ok(a) => a,
             Err(e) => {
@@ -190,6 +231,15 @@ impl Controller {
                 return Err(Error::Authentication(e));
             }
         };
+        if authenticated.supi() != &expected_supi {
+            self.initial_registration = None;
+            let _ = self
+                .workflow
+                .authentication_verified(attempt, VerifiedOutcome::Failure);
+            return Err(Error::Authentication(
+                icell_auth::Error::AuthenticationFailed,
+            ));
+        }
         let result = (|| {
             let kamf = Zeroizing::new(
                 derive_kamf(authenticated.kseaf(), authenticated.supi().imsi(), &ABBA)
@@ -429,12 +479,12 @@ mod tests {
     const AMF: [u8; 2] = [0x80, 0];
     const CAPS: [u8; 2] = [0x20, 0x20];
 
-    fn setup(caps: &[u8]) -> (AuthService, Vec<u8>, RegistrationAccept, String) {
+    fn setup(caps: &[u8]) -> (icell_auth::AuthService, Vec<u8>, RegistrationAccept, String) {
         let plmn = Plmn::new("999", "70").unwrap();
         let snn = plmn.serving_network_name();
         let suci = Suci::new_null(plmn.clone(), "0", "1234567890").unwrap();
         let supi = suci.resolve_null().unwrap();
-        let mut auth = AuthService::new(1, 1, true);
+        let mut auth = icell_auth::AuthService::new(1, 1, true);
         auth.provision(Subscriber::new(supi, KEY, OPC, 1, vec![snn.clone()]).unwrap())
             .unwrap();
         let identity = suci.encode();

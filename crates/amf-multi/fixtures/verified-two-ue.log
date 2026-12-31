@@ -1,0 +1,137 @@
+11: uesimtun0    inet 10.45.0.2/16 scope global uesimtun0\       valid_lft forever preferred_lft forever
+12: uesimtun1    inet 10.45.0.3/16 scope global uesimtun1\       valid_lft forever preferred_lft forever
+PING 192.0.2.5 (192.0.2.5) from 10.45.0.2 uesimtun0: 56(84) bytes of data.
+64 bytes from 192.0.2.5: icmp_seq=1 ttl=64 time=4.49 ms
+
+--- 192.0.2.5 ping statistics ---
+1 packets transmitted, 1 received, 0% packet loss, time 0ms
+rtt min/avg/max/mdev = 4.488/4.488/4.488/0.000 ms
+PING 192.0.2.5 (192.0.2.5) from 10.45.0.3 uesimtun1: 56(84) bytes of data.
+64 bytes from 192.0.2.5: icmp_seq=1 ttl=64 time=4.07 ms
+
+--- 192.0.2.5 ping statistics ---
+1 packets transmitted, 1 received, 0% packet loss, time 0ms
+rtt min/avg/max/mdev = 4.066/4.066/4.066/0.000 ms
+Both pings exit: 0, multi-AMF exit: 0
+iCell multi-UE AMF ready on 127.0.0.1:38412 for 2 synthetic subscribers
+AMF status Setup UE None; registered 0 active 0
+AMF status AuthenticationRequested UE Some(1); registered 0 active 0
+AMF status SecurityModeRequested UE Some(1); registered 0 active 0
+AMF status InitialContextRequested UE Some(1); registered 0 active 0
+AMF status ContextEstablished UE Some(1); registered 0 active 0
+AMF status Registered UE Some(1); registered 1 active 0
+AMF status SessionSetupRequested UE Some(1); registered 1 active 0
+AMF status SessionActive UE Some(1); registered 1 active 1
+AMF status AuthenticationRequested UE Some(2); registered 1 active 1
+AMF status SecurityModeRequested UE Some(2); registered 1 active 1
+AMF status InitialContextRequested UE Some(2); registered 1 active 1
+AMF status ContextEstablished UE Some(2); registered 1 active 1
+AMF status Registered UE Some(2); registered 2 active 1
+AMF status SessionSetupRequested UE Some(2); registered 2 active 1
+AMF status SessionActive UE Some(2); registered 2 active 2
+All 2 distinct UE sessions concurrently active
+All 2 PFCP sessions deleted; association released
+UERANSIM v3.4.0
+[2026-12-31 05:35:21.000] [sctp] [info] Trying to establish SCTP connection... (127.0.0.1:38412)
+[2026-12-31 05:35:21.004] [sctp] [info] SCTP connection established (127.0.0.1:38412)
+[2026-12-31 05:35:21.004] [sctp] [debug] SCTP association setup ascId[21]
+[2026-12-31 05:35:21.004] [ngap] [debug] Sending NG Setup Request
+[2026-12-31 05:35:21.005] [ngap] [debug] NG Setup Response received
+[2026-12-31 05:35:21.005] [ngap] [info] NG Setup procedure is successful
+[2026-12-31 05:35:21.993] [rrc] [debug] UE[1] new signal detected
+[2026-12-31 05:35:21.994] [rrc] [info] RRC Setup for UE[1]
+[2026-12-31 05:35:21.994] [ngap] [debug] Initial NAS message received from UE[1]
+[2026-12-31 05:35:21.997] [ngap] [debug] Initial Context Setup Request received
+[2026-12-31 05:35:22.209] [ngap] [info] PDU session resource(s) setup for UE[1] count[1]
+[2026-12-31 05:35:22.296] [rrc] [debug] UE[2] new signal detected
+[2026-12-31 05:35:22.298] [rrc] [info] RRC Setup for UE[2]
+[2026-12-31 05:35:22.298] [ngap] [debug] Initial NAS message received from UE[2]
+[2026-12-31 05:35:22.422] [ngap] [debug] Initial Context Setup Request received
+[2026-12-31 05:35:22.631] [ngap] [info] PDU session resource(s) setup for UE[2] count[1]
+[2026-12-31 05:35:30.682] [sctp] [debug] SCTP association shutdown (clientId: 2)
+[2026-12-31 05:35:30.682] [sctp] [warning] Unhandled SCTP notification received
+[2026-12-31 05:35:30.682] [ngap] [error] Association terminated for AMF[2]
+[2026-12-31 05:35:30.682] [ngap] [debug] Removing AMF context[2]
+UERANSIM v3.4.0
+[2026-12-31 05:35:21.992] [999701234567891|nas] [info] UE switches to state [MM-DEREGISTERED/PLMN-SEARCH]
+[2026-12-31 05:35:21.993] [999701234567891|rrc] [debug] New signal detected for cell[1], total [1] cells in coverage
+[2026-12-31 05:35:21.993] [999701234567891|nas] [info] Selected plmn[999/70]
+[2026-12-31 05:35:21.993] [999701234567891|rrc] [info] Selected cell plmn[999/70] tac[1] category[SUITABLE]
+[2026-12-31 05:35:21.993] [999701234567891|nas] [info] UE switches to state [MM-DEREGISTERED/PS]
+[2026-12-31 05:35:21.993] [999701234567891|nas] [info] UE switches to state [MM-DEREGISTERED/NORMAL-SERVICE]
+[2026-12-31 05:35:21.993] [999701234567891|nas] [debug] Initial registration required due to [MM-DEREG-NORMAL-SERVICE]
+[2026-12-31 05:35:21.993] [999701234567891|nas] [debug] UAC access attempt is allowed for identity[0], category[MO_sig]
+[2026-12-31 05:35:21.993] [999701234567891|nas] [debug] Sending Initial Registration
+[2026-12-31 05:35:21.993] [999701234567891|nas] [info] UE switches to state [MM-REGISTER-INITIATED]
+[2026-12-31 05:35:21.993] [999701234567891|rrc] [debug] Sending RRC Setup Request
+[2026-12-31 05:35:21.994] [999701234567891|rrc] [info] RRC connection established
+[2026-12-31 05:35:21.994] [999701234567891|rrc] [info] UE switches to state [RRC-CONNECTED]
+[2026-12-31 05:35:21.994] [999701234567891|nas] [info] UE switches to state [CM-CONNECTED]
+[2026-12-31 05:35:21.995] [999701234567891|nas] [debug] Authentication Request received
+[2026-12-31 05:35:21.995] [999701234567891|nas] [debug] Received SQN [000000000020]
+[2026-12-31 05:35:21.995] [999701234567891|nas] [debug] SQN-MS [000000000000]
+[2026-12-31 05:35:21.996] [999701234567891|nas] [debug] Security Mode Command received
+[2026-12-31 05:35:21.996] [999701234567891|nas] [debug] Selected integrity[2] ciphering[2]
+[2026-12-31 05:35:21.998] [999701234567891|nas] [debug] Registration accept received
+[2026-12-31 05:35:21.998] [999701234567891|nas] [info] UE switches to state [MM-REGISTERED/NORMAL-SERVICE]
+[2026-12-31 05:35:21.998] [999701234567891|nas] [debug] Sending Registration Complete
+[2026-12-31 05:35:21.998] [999701234567891|nas] [info] Initial Registration is successful
+[2026-12-31 05:35:21.998] [999701234567891|nas] [debug] Sending PDU Session Establishment Request
+[2026-12-31 05:35:21.998] [999701234567891|nas] [debug] UAC access attempt is allowed for identity[0], category[MO_sig]
+[2026-12-31 05:35:22.209] [999701234567891|nas] [debug] PDU Session Establishment Accept received
+[2026-12-31 05:35:22.209] [999701234567891|nas] [info] PDU Session establishment is successful PSI[1]
+[2026-12-31 05:35:22.210] [999701234567891|app] [info] Connection setup for PDU session[1] is successful, TUN interface[uesimtun0, 10.45.0.2] is up.
+[2026-12-31 05:35:22.296] [999701234567890|nas] [info] UE switches to state [MM-DEREGISTERED/PLMN-SEARCH]
+[2026-12-31 05:35:22.297] [999701234567890|rrc] [debug] New signal detected for cell[1], total [1] cells in coverage
+[2026-12-31 05:35:22.297] [999701234567890|nas] [info] Selected plmn[999/70]
+[2026-12-31 05:35:22.297] [999701234567890|rrc] [info] Selected cell plmn[999/70] tac[1] category[SUITABLE]
+[2026-12-31 05:35:22.297] [999701234567890|nas] [info] UE switches to state [MM-DEREGISTERED/PS]
+[2026-12-31 05:35:22.297] [999701234567890|nas] [info] UE switches to state [MM-DEREGISTERED/NORMAL-SERVICE]
+[2026-12-31 05:35:22.297] [999701234567890|nas] [debug] Initial registration required due to [MM-DEREG-NORMAL-SERVICE]
+[2026-12-31 05:35:22.297] [999701234567890|nas] [debug] UAC access attempt is allowed for identity[0], category[MO_sig]
+[2026-12-31 05:35:22.297] [999701234567890|nas] [debug] Sending Initial Registration
+[2026-12-31 05:35:22.297] [999701234567890|nas] [info] UE switches to state [MM-REGISTER-INITIATED]
+[2026-12-31 05:35:22.297] [999701234567890|rrc] [debug] Sending RRC Setup Request
+[2026-12-31 05:35:22.298] [999701234567890|rrc] [info] RRC connection established
+[2026-12-31 05:35:22.298] [999701234567890|rrc] [info] UE switches to state [RRC-CONNECTED]
+[2026-12-31 05:35:22.298] [999701234567890|nas] [info] UE switches to state [CM-CONNECTED]
+[2026-12-31 05:35:22.419] [999701234567890|nas] [debug] Authentication Request received
+[2026-12-31 05:35:22.419] [999701234567890|nas] [debug] Received SQN [000000000020]
+[2026-12-31 05:35:22.419] [999701234567890|nas] [debug] SQN-MS [000000000000]
+[2026-12-31 05:35:22.421] [999701234567890|nas] [debug] Security Mode Command received
+[2026-12-31 05:35:22.421] [999701234567890|nas] [debug] Selected integrity[2] ciphering[2]
+[2026-12-31 05:35:22.422] [999701234567890|nas] [debug] Registration accept received
+[2026-12-31 05:35:22.422] [999701234567890|nas] [info] UE switches to state [MM-REGISTERED/NORMAL-SERVICE]
+[2026-12-31 05:35:22.422] [999701234567890|nas] [debug] Sending Registration Complete
+[2026-12-31 05:35:22.422] [999701234567890|nas] [info] Initial Registration is successful
+[2026-12-31 05:35:22.422] [999701234567890|nas] [debug] Sending PDU Session Establishment Request
+[2026-12-31 05:35:22.422] [999701234567890|nas] [debug] UAC access attempt is allowed for identity[0], category[MO_sig]
+[2026-12-31 05:35:22.632] [999701234567890|nas] [debug] PDU Session Establishment Accept received
+[2026-12-31 05:35:22.632] [999701234567890|nas] [info] PDU Session establishment is successful PSI[1]
+[2026-12-31 05:35:22.633] [999701234567890|app] [info] Connection setup for PDU session[1] is successful, TUN interface[uesimtun1, 10.45.0.3] is up.
+iCell independent UPF: N4 127.0.0.2:8805, N3 127.0.0.2:2152, isolated IP adapter 127.0.0.4:9890
+UPF counters: N4 accepted 1, N4 rejected 0, active PFCP sessions 0, N3 uplink 0, N3 downlink 0, data rejected 0
+UPF counters: N4 accepted 2, N4 rejected 0, active PFCP sessions 0, N3 uplink 0, N3 downlink 0, data rejected 0
+UPF counters: N4 accepted 3, N4 rejected 0, active PFCP sessions 1, N3 uplink 0, N3 downlink 0, data rejected 0
+UPF counters: N4 accepted 4, N4 rejected 0, active PFCP sessions 1, N3 uplink 0, N3 downlink 0, data rejected 0
+UPF counters: N4 accepted 5, N4 rejected 0, active PFCP sessions 2, N3 uplink 0, N3 downlink 0, data rejected 0
+UPF counters: N4 accepted 6, N4 rejected 0, active PFCP sessions 2, N3 uplink 0, N3 downlink 0, data rejected 0
+UPF counters: N4 accepted 7, N4 rejected 0, active PFCP sessions 2, N3 uplink 0, N3 downlink 0, data rejected 0
+UPF counters: N4 accepted 7, N4 rejected 0, active PFCP sessions 2, N3 uplink 1, N3 downlink 0, data rejected 0
+UPF counters: N4 accepted 7, N4 rejected 0, active PFCP sessions 2, N3 uplink 1, N3 downlink 1, data rejected 0
+UPF counters: N4 accepted 7, N4 rejected 0, active PFCP sessions 2, N3 uplink 2, N3 downlink 1, data rejected 0
+UPF counters: N4 accepted 7, N4 rejected 0, active PFCP sessions 2, N3 uplink 2, N3 downlink 2, data rejected 0
+UPF counters: N4 accepted 8, N4 rejected 0, active PFCP sessions 2, N3 uplink 2, N3 downlink 2, data rejected 0
+UPF counters: N4 accepted 9, N4 rejected 0, active PFCP sessions 2, N3 uplink 2, N3 downlink 2, data rejected 0
+UPF counters: N4 accepted 10, N4 rejected 0, active PFCP sessions 2, N3 uplink 2, N3 downlink 2, data rejected 0
+UPF counters: N4 accepted 11, N4 rejected 0, active PFCP sessions 2, N3 uplink 2, N3 downlink 2, data rejected 0
+UPF counters: N4 accepted 12, N4 rejected 0, active PFCP sessions 2, N3 uplink 2, N3 downlink 2, data rejected 0
+UPF counters: N4 accepted 13, N4 rejected 0, active PFCP sessions 2, N3 uplink 2, N3 downlink 2, data rejected 0
+UPF counters: N4 accepted 14, N4 rejected 0, active PFCP sessions 2, N3 uplink 2, N3 downlink 2, data rejected 0
+UPF counters: N4 accepted 15, N4 rejected 0, active PFCP sessions 1, N3 uplink 2, N3 downlink 2, data rejected 0
+UPF counters: N4 accepted 16, N4 rejected 0, active PFCP sessions 0, N3 uplink 2, N3 downlink 2, data rejected 0
+UPF counters: N4 accepted 17, N4 rejected 0, active PFCP sessions 0, N3 uplink 2, N3 downlink 2, data rejected 0
+iCell isolated data-network echo: 127.0.0.5:9890
+Verified authorized external local data-network ICMP echo reply
+Verified authorized external local data-network ICMP echo reply
+Runner exit: 0

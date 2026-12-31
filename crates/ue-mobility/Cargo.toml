@@ -1,0 +1,13 @@
+[package]
+name = "icell-ue-mobility"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Bounded authenticated 5GS UE mobility and paging control-plane lifecycle"
+
+[dependencies]
+icell-identity = { path = "../identity" }
+icell-nas-header = { path = "../nas-header" }
+icell-nas-security = { path = "../nas-security" }
+zeroize = "1"
+icell-nas-accept = { path = "../nas-accept" }

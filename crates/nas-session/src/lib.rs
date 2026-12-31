@@ -2,6 +2,7 @@
 //! Strict, standalone 5GSM message codec for one IPv4/SSC1 lab profile.
 //! Not a NAS security context, UE implementation, SMF or network attachment.
 use icell_nas_header::Header;
+pub mod pco;
 
 pub const MAX_PACKET_LEN: usize = 256;
 
@@ -244,7 +245,7 @@ fn decode_dnn(bytes: &[u8]) -> Result<String, Error> {
     Ok(name)
 }
 
-fn decode_accept(c: &mut Cursor<'_>) -> Result<Accept, Error> {
+fn decode_accept(c: &mut Cursor<'_>, options: &mut Option<pco::Options>) -> Result<Accept, Error> {
     if c.byte()? != 0x11 {
         return Err(Error::InvalidProfile);
     }
@@ -298,6 +299,14 @@ fn decode_accept(c: &mut Cursor<'_>) -> Result<Accept, Error> {
                 };
                 slice.validate()?;
                 snssai = Some(slice);
+            }
+            0x7b => {
+                if options.is_some() {
+                    return Err(Error::DuplicateIe(ie));
+                }
+                *options = Some(pco::Options::Response(pco::Response::decode_value(
+                    c.lve()?,
+                )?));
             }
             0x25 => {
                 if dnn.is_some() {
@@ -370,45 +379,12 @@ fn validate_5gsm_capability(data: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
-/// Extended protocol configuration options (TS 24.501 §9.11.4.6;
-/// TS 24.008 §10.5.6.3/.3A). Accept only the supported IPv4 request subset:
-/// NAS-based address allocation (000A), IPv4 DNS address request (000D).
-/// Both are zero-length on request. No DNS service is synthesized; the
-/// session's assigned IPv4 is returned in the normal PDU address IE.
-fn validate_request_epco(data: &[u8]) -> Result<(), Error> {
-    let mut c = Cursor(data);
-    // Extension bit set, spare bits zero, PPP protocol identifier zero.
-    if c.byte()? != 0x80 {
-        return Err(Error::InvalidProfile);
-    }
-    let mut nas_address = false;
-    let mut dns_v4 = false;
-    while !c.0.is_empty() {
-        let raw = c.take(2)?;
-        let id = u16::from_be_bytes([raw[0], raw[1]]);
-        let n = c.byte()? as usize;
-        let _value = c.take(n)?;
-        if n != 0 {
-            return Err(Error::IncorrectLength);
-        }
-        let seen = match id {
-            0x000a => &mut nas_address,
-            0x000d => &mut dns_v4,
-            _ => return Err(Error::UnsupportedIe(0x7b)),
-        };
-        if *seen {
-            return Err(Error::DuplicateIe(0x7b));
-        }
-        *seen = true;
-    }
-    if !nas_address && !dns_v4 {
-        return Err(Error::InvalidProfile);
-    }
-    Ok(())
-}
-
 impl SessionMessage {
     pub fn decode(packet: &[u8]) -> Result<Self, Error> {
+        Self::decode_with_epco(packet).map(|x| x.0)
+    }
+    /// Parse the optional ePCO without destroying information needed by SMF.
+    pub fn decode_with_epco(packet: &[u8]) -> Result<(Self, Option<pco::Options>), Error> {
         if packet.len() > MAX_PACKET_LEN {
             return Err(Error::TooLong);
         }
@@ -423,6 +399,7 @@ impl SessionMessage {
         };
         validate_ids(session_id, transaction_id, message_type)?;
         let mut c = Cursor(raw);
+        let mut options = None;
         let body = match message_type {
             0xc1 => {
                 let integrity_uplink = IntegrityRate::decode(c.byte()?)?;
@@ -442,7 +419,8 @@ impl SessionMessage {
                             capability = true;
                         }
                         0x7b if !epco => {
-                            validate_request_epco(c.lve()?)?;
+                            options =
+                                Some(pco::Options::Request(pco::Request::decode_value(c.lve()?)?));
                             epco = true;
                         }
                         0x91 | 0xa1 | 0x28 | 0x7b => return Err(Error::DuplicateIe(ie)),
@@ -457,7 +435,7 @@ impl SessionMessage {
                     integrity_downlink,
                 }
             }
-            0xc2 => Body::EstablishmentAccept(decode_accept(&mut c)?),
+            0xc2 => Body::EstablishmentAccept(decode_accept(&mut c, &mut options)?),
             0xc3 => Body::EstablishmentReject {
                 cause: cause(c.byte()?)?,
             },
@@ -476,11 +454,34 @@ impl SessionMessage {
             other => return Err(Error::UnsupportedMessage(other)),
         };
         c.done()?;
-        Ok(Self {
-            session_id,
-            transaction_id,
-            body,
-        })
+        Ok((
+            Self {
+                session_id,
+                transaction_id,
+                body,
+            },
+            options,
+        ))
+    }
+    /// Append one explicit ePCO TLV-E IE, consistent with request/accept type.
+    pub fn encode_with_epco(&self, options: Option<pco::Options>) -> Result<Vec<u8>, Error> {
+        let mut packet = self.encode()?;
+        if let Some(options) = options {
+            let value = match (&self.body, options) {
+                (Body::EstablishmentRequest { .. }, pco::Options::Request(r)) => {
+                    r.encode_value()?
+                }
+                (Body::EstablishmentAccept(_), pco::Options::Response(r)) => r.encode_value()?,
+                _ => return Err(Error::InvalidProfile),
+            };
+            packet.push(0x7b);
+            packet.extend((value.len() as u16).to_be_bytes());
+            packet.extend(value);
+        }
+        if packet.len() > MAX_PACKET_LEN {
+            return Err(Error::TooLong);
+        }
+        Ok(packet)
     }
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
         let mut v = Vec::new();
@@ -773,10 +774,7 @@ mod tests {
         assert_eq!(SessionMessage::decode(&wire), Err(Error::DuplicateIe(0x29)));
         let mut wire = ACCEPT.to_vec();
         wire.extend([0x7b, 0, 1, 0]);
-        assert_eq!(
-            SessionMessage::decode(&wire),
-            Err(Error::UnsupportedIe(0x7b))
-        );
+        assert_eq!(SessionMessage::decode(&wire), Err(Error::InvalidProfile));
         assert_eq!(
             SessionMessage::decode(&[0x2e, 1, 1, 0xc3, 0]),
             Err(Error::InvalidCause)
@@ -825,5 +823,59 @@ mod tests {
             }
             let _ = SessionMessage::decode(&packet);
         }
+    }
+    #[test]
+    fn pcscf_ipv4_epco_exact_wire_and_directional_checks() {
+        use pco::{Options, Request, Response};
+        use std::net::Ipv4Addr;
+        let request = SessionMessage::decode(REQUEST).unwrap();
+        let w = request
+            .encode_with_epco(Some(Options::Request(Request {
+                pcscf_ipv4: true,
+                dns_ipv4: true,
+                ims_signaling: true,
+                nas_ipv4: false,
+            })))
+            .unwrap();
+        assert_eq!(
+            &w[REQUEST.len()..],
+            &[0x7b, 0, 10, 0x80, 0, 2, 0, 0, 0x0c, 0, 0, 0x0d, 0]
+        );
+        let (_, opt) = SessionMessage::decode_with_epco(&w).unwrap();
+        assert!(
+            matches!(opt,Some(Options::Request(r)) if r.pcscf_ipv4&&r.dns_ipv4&&r.ims_signaling)
+        );
+        let accept = SessionMessage::decode(ACCEPT).unwrap();
+        let response = Response::new(Ipv4Addr::new(10, 45, 0, 5)).unwrap();
+        let w = accept
+            .encode_with_epco(Some(Options::Response(response)))
+            .unwrap();
+        assert_eq!(
+            &w[ACCEPT.len()..],
+            &[0x7b, 0, 8, 0x80, 0, 0x0c, 4, 10, 45, 0, 5]
+        );
+        assert_eq!(
+            SessionMessage::decode_with_epco(&w).unwrap().1,
+            Some(Options::Response(response))
+        );
+        assert!(request
+            .encode_with_epco(Some(Options::Response(response)))
+            .is_err());
+        assert!(Response::new(Ipv4Addr::LOCALHOST).is_err());
+        assert!(Request::decode_value(&[0x80, 0, 0x0c, 4, 10, 45, 0, 5]).is_err());
+        assert!(Response::decode_value(&[0x80, 0, 0x0c, 0]).is_err());
+        assert!(Request::decode_value(&[0x80, 0, 0x0c, 0, 0, 0x0c, 0]).is_err());
+        let r = Request {
+            pcscf_ipv4: true,
+            ..Request::default()
+        };
+        let ip = Some(response.pcscf_ipv4);
+        assert_eq!(pco::negotiate(r, "ims", true, ip).unwrap(), Some(response));
+        assert_eq!(pco::negotiate(r, "internet", true, ip).unwrap(), None);
+        assert_eq!(pco::negotiate(r, "ims", false, ip).unwrap(), None);
+        assert_eq!(
+            pco::negotiate(Request::default(), "ims", true, ip).unwrap(),
+            None
+        );
     }
 }

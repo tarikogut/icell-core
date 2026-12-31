@@ -1,0 +1,11 @@
+[package]
+name = "icell-rcs-store"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+[dependencies]
+icell-msrp = { path = "../msrp" }
+tokio-postgres = "0.7.19"
+[dev-dependencies]
+tokio = { version = "1", features = ["net","rt","macros"] }

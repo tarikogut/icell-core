@@ -113,6 +113,123 @@ fn policy(body: &[u8], dnn: &str) -> Result<DefaultPolicy, Error> {
         ambr_dl_bps: bitrate(&s["authSessAmbr"]["downlink"])?,
     })
 }
+/// A trusted PCF-selected authorized media flow; it is never supplied by UE.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoicePolicy {
+    pub remote_media: std::net::Ipv4Addr,
+    pub udp_port: u16,
+    pub gbr_ul_bps: u32,
+    pub gbr_dl_bps: u32,
+    pub mbr_ul_bps: u32,
+    pub mbr_dl_bps: u32,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VoiceChange {
+    Unchanged,
+    Remove,
+    Install(VoicePolicy),
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PolicyDelta {
+    pub default: DefaultPolicy,
+    pub voice: VoiceChange,
+    binding: Option<PolicyBinding>,
+}
+/// Opaque binding to the PCF origin, policy resource, authenticated session key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PolicyBinding {
+    origin: SocketAddr,
+    reference: String,
+    key: SessionKey,
+}
+impl PolicyDelta {
+    pub fn binding(&self) -> Option<&PolicyBinding> {
+        self.binding.as_ref()
+    }
+}
+fn delta(bytes: &[u8], dnn: &str) -> Result<PolicyDelta, Error> {
+    let default = policy(bytes, dnn)?;
+    let v: Value = serde_json::from_slice(bytes).map_err(|_| Error::InvalidDecision)?;
+    let voice = match v.get("pccRules").and_then(Value::as_object) {
+        None => {
+            if v.get("qosDecs").is_some() {
+                return Err(Error::InvalidDecision);
+            }
+            VoiceChange::Unchanged
+        }
+        Some(rules) => {
+            if dnn != "ims" || rules.len() != 1 {
+                return Err(Error::InvalidDecision);
+            }
+            let p = rules.get("voice-media").ok_or(Error::InvalidDecision)?;
+            if p.is_null() {
+                if v.get("qosDecs").is_some() {
+                    return Err(Error::InvalidDecision);
+                }
+                VoiceChange::Remove
+            } else {
+                let q = v
+                    .get("qosDecs")
+                    .and_then(Value::as_object)
+                    .filter(|m| m.len() == 1)
+                    .and_then(|m| m.get("voice-media"))
+                    .ok_or(Error::InvalidDecision)?;
+                let flows = p["flowInfos"]
+                    .as_array()
+                    .filter(|v| v.len() == 1)
+                    .ok_or(Error::InvalidDecision)?;
+                if p["pccRuleId"] != "voice-media"
+                    || p["precedence"] != 100
+                    || p["refQosData"] != json!(["voice-media"])
+                    || q["qosId"] != "voice-media"
+                    || q["5qi"] != 1
+                    || flows[0]["flowDirection"] != "BIDIRECTIONAL"
+                {
+                    return Err(Error::InvalidDecision);
+                }
+                let f = flows[0]["flowDescription"]
+                    .as_str()
+                    .ok_or(Error::InvalidDecision)?;
+                let fields: Vec<_> = f.split_ascii_whitespace().collect();
+                let ["permit", "out", "17", "from", ip, port, "to", "assigned"] = fields.as_slice()
+                else {
+                    return Err(Error::InvalidDecision);
+                };
+                let remote_media: std::net::Ipv4Addr =
+                    ip.parse().map_err(|_| Error::InvalidDecision)?;
+                let udp_port: u16 = port.parse().map_err(|_| Error::InvalidDecision)?;
+                let gbr_ul_bps = bitrate(&q["gbrUl"])?;
+                let gbr_dl_bps = bitrate(&q["gbrDl"])?;
+                let mbr_ul_bps = bitrate(&q["maxbrUl"])?;
+                let mbr_dl_bps = bitrate(&q["maxbrDl"])?;
+                if remote_media.octets()[..3] != [192, 0, 2]
+                    || udp_port < 1024
+                    || !(8000..=128000).contains(&gbr_ul_bps)
+                    || !(8000..=128000).contains(&gbr_dl_bps)
+                    || mbr_ul_bps < gbr_ul_bps
+                    || mbr_dl_bps < gbr_dl_bps
+                    || mbr_ul_bps > 128000
+                    || mbr_dl_bps > 128000
+                {
+                    return Err(Error::InvalidDecision);
+                }
+                VoiceChange::Install(VoicePolicy {
+                    remote_media,
+                    udp_port,
+                    gbr_ul_bps,
+                    gbr_dl_bps,
+                    mbr_ul_bps,
+                    mbr_dl_bps,
+                })
+            }
+        }
+    };
+    Ok(PolicyDelta {
+        default,
+        voice,
+        binding: None,
+    })
+}
 /// Opaque policy grant, bound to exactly one authenticated SUPI/PSI/DNN/slice
 /// and one owning PCF origin. A different session cannot reuse this proof.
 pub struct AuthorizedPolicy {
@@ -130,6 +247,13 @@ impl AuthorizedPolicy {
     }
     pub fn decision(&self) -> DefaultPolicy {
         self.decision
+    }
+    pub fn binding(&self) -> PolicyBinding {
+        PolicyBinding {
+            origin: self.origin,
+            reference: self.reference.clone(),
+            key: self.key.clone(),
+        }
     }
     pub fn reference(&self) -> &str {
         &self.reference
@@ -364,20 +488,27 @@ impl PcfClient {
             }
         }
     }
-    /// Refresh the decision for a PLMN change; does not alter an already configured
-    /// NAS/RAN or UPF path. Caller must enforce updated AMBR in those adapters.
-    pub async fn update_roaming(
+    /// Query current policy after trusted internal AF authorization/revocation.
+    /// Full-state IMS removal is idempotent; no direct UE-supplied flow.
+    pub async fn refresh(&mut self, grant: &mut AuthorizedPolicy) -> Result<PolicyDelta, Error> {
+        self.update(
+            grant,
+            PolicyUpdate {
+                rep_policy_ctrl_req_triggers: vec![],
+                serving_network: None,
+            },
+        )
+        .await
+    }
+    async fn update(
         &mut self,
         grant: &mut AuthorizedPolicy,
-        plmn: Plmn,
-    ) -> Result<DefaultPolicy, Error> {
+        input: PolicyUpdate,
+    ) -> Result<PolicyDelta, Error> {
         if grant.origin != self.addr {
             return Err(Error::UnsafeLocation);
         }
-        let input = PolicyUpdate {
-            rep_policy_ctrl_req_triggers: vec!["PLMN_CH".into()],
-            serving_network: Some(plmn.clone()),
-        };
+        let next_plmn = input.serving_network.clone();
         let r = self
             .post(
                 &format!("{}/update", grant.reference),
@@ -390,11 +521,38 @@ impl PcfClient {
         if !r.is_json {
             return Err(Error::InvalidDecision);
         }
-        let d = policy(&r.body, &grant.dnn)?;
-        grant.decision = d;
-        grant.serving_plmn = plmn;
+        let mut d = delta(&r.body, &grant.dnn)?;
+        d.binding = Some(grant.binding());
+        grant.decision = d.default;
+        if let Some(plmn) = next_plmn {
+            grant.serving_plmn = plmn;
+        }
         Ok(d)
     }
+    pub async fn update_roaming_delta(
+        &mut self,
+        grant: &mut AuthorizedPolicy,
+        plmn: Plmn,
+    ) -> Result<PolicyDelta, Error> {
+        self.update(
+            grant,
+            PolicyUpdate {
+                rep_policy_ctrl_req_triggers: vec!["PLMN_CH".into()],
+                serving_network: Some(plmn),
+            },
+        )
+        .await
+    }
+    /// Refresh the decision for a PLMN change; does not alter an already configured
+    /// NAS/RAN or UPF path. Caller must enforce updated AMBR in those adapters.
+    pub async fn update_roaming(
+        &mut self,
+        grant: &mut AuthorizedPolicy,
+        plmn: Plmn,
+    ) -> Result<DefaultPolicy, Error> {
+        Ok(self.update_roaming_delta(grant, plmn).await?.default)
+    }
+
     /// Consume the local grant only after an attempted remote Delete; caller is
     /// responsible for retry/reconciliation if the network result is uncertain.
     pub async fn delete(&mut self, grant: AuthorizedPolicy) -> Result<(), Error> {

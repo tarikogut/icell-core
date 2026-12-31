@@ -1,0 +1,17 @@
+[package]
+name = "icell-usage-charging"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+[dependencies]
+icell-pfcp = {path="../pfcp"}
+icell-chf-sbi = {path="../chf-sbi"}
+icell-nchf-client = {path="../nchf-client"}
+chrono = {version="0.4",default-features=false,features=["std"]}
+
+icell-charging = {path="../charging"}
+icell-charging-pg = {path="../charging-pg"}
+tokio = {version="1",features=["rt-multi-thread","macros","net","time"]}
+[dev-dependencies]
+tokio-postgres = "0.7"

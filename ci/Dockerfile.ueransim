@@ -1,0 +1,10 @@
+FROM debian:bookworm-slim AS build
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates build-essential cmake libsctp-dev && rm -rf /var/lib/apt/lists/*
+RUN git init /src && git -C /src remote add origin https://github.com/aligungr/UERANSIM.git && git -C /src fetch --depth=1 origin e22e057c6c460ccc5df0d8604b53f1e2dc0890c2 && git -C /src checkout --detach FETCH_HEAD && test "$(git -C /src rev-parse HEAD)" = e22e057c6c460ccc5df0d8604b53f1e2dc0890c2
+RUN cmake -S /src -B /src/build -DCMAKE_BUILD_TYPE=Release && cmake --build /src/build --parallel 2 --target nr-gnb nr-ue nr-cli
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends libsctp1 iproute2 iputils-ping libstdc++6 && rm -rf /var/lib/apt/lists/*
+COPY --from=build /src/build/nr-gnb /usr/local/bin/nr-gnb
+COPY --from=build /src/build/nr-ue /usr/local/bin/nr-ue
+COPY --from=build /src/build/nr-cli /usr/local/bin/nr-cli
+LABEL org.opencontainers.image.revision=e22e057c6c460ccc5df0d8604b53f1e2dc0890c2

@@ -284,14 +284,14 @@ fn check_plain(p: &[u8]) -> Result<(), Error> {
     if p.len() > MAX_PAYLOAD_LEN {
         return Err(Error::PacketTooLarge);
     }
-    if p.len() < 2 || p[0] != 0x07 {
+    if p.len() < 2 || !(p[0] == 0x07 || (p.len() >= 3 && p[0] & 0x0f == 2)) {
         return Err(Error::InvalidFrame);
     }
     Ok(())
 }
 fn check_command(p: &[u8]) -> Result<(), Error> {
     check_plain(p)?;
-    if p.len() < 7 || p[1] != 0x5d || p[3] > 6 {
+    if p.len() < 7 || p[0] != 0x07 || p[1] != 0x5d || p[3] > 6 {
         return Err(Error::InvalidFrame);
     }
     if p[2] != 0x22 {
@@ -308,7 +308,7 @@ fn check_command(p: &[u8]) -> Result<(), Error> {
 }
 fn check_complete(p: &[u8]) -> Result<(), Error> {
     check_plain(p)?;
-    if p[1] != 0x5e {
+    if p[0] != 0x07 || p[1] != 0x5e {
         return Err(Error::InvalidFrame);
     }
     Ok(())

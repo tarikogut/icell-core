@@ -154,14 +154,14 @@ const INITIAL: &[(u16, C)] = &[
     (8, C::Reject),
     (26, C::Reject),
     (67, C::Reject),
-    (10, C::Ignore),
+    (100, C::Ignore),
     (134, C::Ignore),
 ];
 const UPLINK: &[(u16, C)] = &[
     (0, C::Reject),
     (8, C::Reject),
     (26, C::Reject),
-    (10, C::Ignore),
+    (100, C::Ignore),
     (67, C::Ignore),
 ];
 const DOWNLINK: &[(u16, C)] = &[(0, C::Reject), (8, C::Reject), (26, C::Reject)];
@@ -354,7 +354,7 @@ impl InitialUeMessage {
                 ie(8, C::Reject, root_id(self.enb_ue_id, 3)?),
                 ie(26, C::Reject, nas_encode(&self.nas)?),
                 ie(67, C::Reject, self.location.tai()),
-                ie(10, C::Ignore, self.location.ecgi()?),
+                ie(100, C::Ignore, self.location.ecgi()?),
                 ie(134, C::Ignore, vec![(self.cause as u8) << 4]),
             ],
             INITIAL,
@@ -365,7 +365,7 @@ impl InitialUeMessage {
         Ok(Self {
             enb_ue_id: decode_id(get(&f, 8)?, 3)?,
             nas: nas_decode(get(&f, 26)?)?,
-            location: Location::decode(get(&f, 67)?, get(&f, 10)?)?,
+            location: Location::decode(get(&f, 67)?, get(&f, 100)?)?,
             cause: RrcCause::decode(get(&f, 134)?)?,
         })
     }
@@ -387,7 +387,7 @@ impl UplinkNasTransport {
                 ie(0, C::Reject, root_id(self.mme_ue_id, 4)?),
                 ie(8, C::Reject, root_id(self.enb_ue_id, 3)?),
                 ie(26, C::Reject, nas_encode(&self.nas)?),
-                ie(10, C::Ignore, self.location.ecgi()?),
+                ie(100, C::Ignore, self.location.ecgi()?),
                 ie(67, C::Ignore, self.location.tai()),
             ],
             UPLINK,
@@ -399,7 +399,7 @@ impl UplinkNasTransport {
             mme_ue_id: decode_id(get(&f, 0)?, 4)?,
             enb_ue_id: decode_id(get(&f, 8)?, 3)?,
             nas: nas_decode(get(&f, 26)?)?,
-            location: Location::decode(get(&f, 67)?, get(&f, 10)?)?,
+            location: Location::decode(get(&f, 67)?, get(&f, 100)?)?,
         })
     }
 }
@@ -430,5 +430,43 @@ impl DownlinkNasTransport {
             enb_ue_id: decode_id(get(&f, 8)?, 3)?,
             nas: nas_decode(get(&f, 26)?)?,
         })
+    }
+}
+
+/// TS36.413 UE Capability Info Indication (procedure 22). Capability bytes
+/// are bounded opaque RRC data; never interpreted as authorization.
+#[derive(Clone, PartialEq, Eq)]
+pub struct UeCapabilityInfo {
+    pub mme_ue_id: u32,
+    pub enb_ue_id: u32,
+    pub capability: Vec<u8>,
+}
+impl UeCapabilityInfo {
+    pub fn decode(bytes: &[u8]) -> Result<Self> {
+        let fields = decode(
+            bytes,
+            22,
+            C::Ignore,
+            false,
+            &[(0, C::Reject), (8, C::Reject), (74, C::Ignore)],
+        )?;
+        Ok(Self {
+            mme_ue_id: decode_id(get(&fields, 0)?, 4)?,
+            enb_ue_id: decode_id(get(&fields, 8)?, 3)?,
+            capability: nas_decode(get(&fields, 74)?)?,
+        })
+    }
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        encode(
+            22,
+            C::Ignore,
+            false,
+            vec![
+                ie(0, C::Reject, root_id(self.mme_ue_id, 4)?),
+                ie(8, C::Reject, root_id(self.enb_ue_id, 3)?),
+                ie(74, C::Ignore, nas_encode(&self.capability)?),
+            ],
+            &[(0, C::Reject), (8, C::Reject), (74, C::Ignore)],
+        )
     }
 }

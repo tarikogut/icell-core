@@ -13,3 +13,9 @@ icell-session = { path = "../session" }
 
 [dev-dependencies]
 icell-identity = { path = "../identity" }
+icell-aka = { path = "../aka" }
+icell-auth = { path = "../auth" }
+icell-nas-header = { path = "../nas-header" }
+icell-nas-accept = { path = "../nas-accept" }
+icell-nas-auth = { path = "../nas-auth" }
+icell-nas-security = { path = "../nas-security" }

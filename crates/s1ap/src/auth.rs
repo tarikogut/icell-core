@@ -56,6 +56,7 @@ pub struct MmeAuthentication {
     state: AttachLab,
     step: Step,
     security: Option<EpsSecurity>,
+    smc_uplink_count: Option<u32>,
 }
 impl MmeAuthentication {
     /// Trusted caller supplies fresh authorized HSS vector bound to the expected
@@ -68,7 +69,9 @@ impl MmeAuthentication {
         eksi: u8,
         vector: &EpsVector,
     ) -> Result<(Self, DownlinkNasTransport)> {
-        Self::begin_inner(initial, mme_ue_id, expected, serving, eksi, vector, false)
+        Self::begin_inner(
+            initial, mme_ue_id, expected, serving, eksi, vector, false, false,
+        )
     }
     /// Auth-only path allows recognized optional capability fields from a real
     /// LTE UE. Does not authorize PDN/session creation or ignore requested services.
@@ -80,7 +83,29 @@ impl MmeAuthentication {
         eksi: u8,
         vector: &EpsVector,
     ) -> Result<(Self, DownlinkNasTransport)> {
-        Self::begin_inner(initial, mme_ue_id, expected, serving, eksi, vector, true)
+        Self::begin_inner(
+            initial, mme_ue_id, expected, serving, eksi, vector, true, false,
+        )
+    }
+    /// Fully decoded ordinary IPv4 PDN path: still must perform trusted
+    /// subscription and genuine S11 allocation before access acceptance.
+    pub fn begin_validated_attach(
+        initial: InitialUeMessage,
+        mme_ue_id: u32,
+        expected: &Supi,
+        serving: &Plmn,
+        eksi: u8,
+        vector: &EpsVector,
+    ) -> Result<(Self, DownlinkNasTransport)> {
+        icell_eps_nas::pdn::decode_request(
+            AttachRequest::decode(&initial.nas)
+                .map_err(|_| Error::Profile)?
+                .esm_container,
+        )
+        .map_err(|_| Error::Profile)?;
+        Self::begin_inner(
+            initial, mme_ue_id, expected, serving, eksi, vector, true, true,
+        )
     }
     fn begin_inner(
         initial: InitialUeMessage,
@@ -90,6 +115,7 @@ impl MmeAuthentication {
         eksi: u8,
         vector: &EpsVector,
         auth_only: bool,
+        validated: bool,
     ) -> Result<(Self, DownlinkNasTransport)> {
         if mme_ue_id == 0
             || initial.enb_ue_id >= 1 << 24
@@ -107,7 +133,9 @@ impl MmeAuthentication {
             return Err(Error::Profile);
         }
         let capabilities = security_capabilities(a.network_capability, a.optional_ies)?;
-        let (state, action) = if auth_only {
+        let (state, action) = if validated {
+            AttachLab::start_validated_initial(&initial.nas)
+        } else if auth_only {
             AttachLab::start_authentication_only(&initial.nas)
         } else {
             AttachLab::start(&initial.nas)
@@ -136,6 +164,7 @@ impl MmeAuthentication {
                 state,
                 step: Step::WaitRes,
                 security: None,
+                smc_uplink_count: None,
             },
             down,
         ))
@@ -222,13 +251,71 @@ impl MmeAuthentication {
         if self.state.advance(Event::SecurityEstablished) != Action::CheckSubscription {
             return self.reject(Error::State);
         }
+        // TS 33.401 7.2.6.2: when NAS SMC establishes the context, use its
+        // verified UL COUNT for KeNB, NOT any intervening ESM message COUNT.
+        self.smc_uplink_count = sec.rx_count().checked_sub(1);
         self.step = Step::Authenticated;
         Ok(())
     }
     pub fn authenticated(&self) -> bool {
         self.step == Step::Authenticated
-            && self.state.phase() == Phase::Subscription
+            && !matches!(self.state.phase(), Phase::Rejected)
             && self.security.as_ref().is_some_and(EpsSecurity::is_active)
+    }
+    pub fn advance_authorized(&mut self, event: Event) -> Result<Action> {
+        if !self.authenticated() {
+            return Err(Error::State);
+        }
+        let action = self.state.advance(event);
+        if matches!(action, Action::Reject { .. } | Action::IgnoreTerminalEvent) {
+            return Err(Error::State);
+        }
+        Ok(action)
+    }
+    pub fn protect_nas(&mut self, plain: &[u8]) -> Result<DownlinkNasTransport> {
+        if !self.authenticated() {
+            return Err(Error::State);
+        }
+        let nas = self
+            .security
+            .as_mut()
+            .ok_or(Error::State)?
+            .protect(plain)
+            .map_err(|_| Error::Security)?;
+        Ok(DownlinkNasTransport {
+            mme_ue_id: self.mme_ue_id,
+            enb_ue_id: self.enb_ue_id,
+            nas,
+        })
+    }
+    pub fn unprotect_nas(&mut self, msg: &UplinkNasTransport) -> Result<Vec<u8>> {
+        if !self.authenticated() {
+            return Err(Error::State);
+        }
+        self.correlate(msg)?;
+        self.security
+            .as_mut()
+            .ok_or(Error::State)?
+            .unprotect(&msg.nas)
+            .map_err(|_| Error::Security)
+    }
+    pub fn kenb(&self) -> Result<Zeroizing<[u8; 32]>> {
+        if !self.authenticated() {
+            return Err(Error::State);
+        }
+        let count = self.smc_uplink_count.ok_or(Error::State)?;
+        Ok(Zeroizing::new(
+            icell_eps_security::derive_kenb(&self.kasme, count).map_err(|_| Error::Security)?,
+        ))
+    }
+    pub fn enb_ue_id(&self) -> u32 {
+        self.enb_ue_id
+    }
+    pub fn s1_security_capability(&self) -> (u16, u16) {
+        (
+            (u16::from(self.capabilities[0] & 0x7f)) << 9,
+            (u16::from(self.capabilities[1] & 0x7f)) << 9,
+        )
     }
     pub fn phase(&self) -> Phase {
         self.state.phase()

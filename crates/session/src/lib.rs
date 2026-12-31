@@ -188,12 +188,27 @@ pub struct Manager {
 
 impl Manager {
     pub fn new(pool: Ipv4Addr, prefix: u8, max_sessions: usize) -> Result<Self, Error> {
+        Self::new_seeded(pool, prefix, max_sessions, 1)
+    }
+
+    /// Explicit nonzero first TEID from trusted restart allocation policy.
+    /// Existing callers retain seed 1; uniqueness across process restarts
+    /// depends on the caller choosing a nonoverlapping allocation range.
+    pub fn new_seeded(
+        pool: Ipv4Addr,
+        prefix: u8,
+        max_sessions: usize,
+        first_teid: u32,
+    ) -> Result<Self, Error> {
+        if first_teid == 0 {
+            return Err(Error::TunnelIdExhausted);
+        }
         Ok(Self {
             pool: Pool::new(pool, prefix)?,
             sessions: HashMap::new(),
             teid_owner: HashMap::new(),
             max_sessions,
-            next_teid: 1,
+            next_teid: u64::from(first_teid),
         })
     }
 

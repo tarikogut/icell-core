@@ -1,0 +1,19 @@
+[package]
+name = "icell-bss-pg"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+description = "Tenant-bound commercial inventory, party, rating and invoice repository"
+[dependencies]
+icell-mvno-pg = { path = "../mvno-pg" }
+tokio-postgres = "0.7"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+hyper = { version = "1", features = ["server","client","http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+bytes = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+subtle = "2"

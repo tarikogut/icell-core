@@ -1,0 +1,6 @@
+FROM ubuntu:22.04
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git build-essential cmake pkg-config libfftw3-dev libmbedtls-dev libboost-program-options-dev libconfig++-dev libsctp-dev libzmq3-dev iproute2 iputils-ping && rm -rf /var/lib/apt/lists/*
+RUN git init /srsran && git -C /srsran remote add origin https://github.com/srsran/srsRAN_4G.git && git -C /srsran fetch --depth=1 origin eea87b1d893ae58e0b08bc381730c502024ae71f && git -C /srsran checkout --detach FETCH_HEAD && test "$(git -C /srsran rev-parse HEAD)" = eea87b1d893ae58e0b08bc381730c502024ae71f
+RUN cmake -S /srsran -B /srsran/build -DCMAKE_BUILD_TYPE=Release -DENABLE_ZEROMQ=ON -DENABLE_UHD=OFF -DENABLE_SOAPYSDR=OFF -DENABLE_BLADERF=OFF -DENABLE_LIMESDR=OFF -DBUILD_TESTING=OFF && cmake --build /srsran/build --parallel 2 --target srsenb srsue
+LABEL org.opencontainers.image.revision=eea87b1d893ae58e0b08bc381730c502024ae71f
+ENTRYPOINT ["/bin/bash"]

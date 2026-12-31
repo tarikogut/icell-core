@@ -3,7 +3,7 @@
 mod n4;
 use icell_amf_nas::Controller;
 use icell_amf_state::State;
-use icell_auth::{AuthService, Subscriber};
+use icell_auth::{AuthBackend, AuthService, Subscriber};
 use icell_config::Config;
 use icell_identity::{Guti, Supi};
 use icell_nas_accept::{RegistrationAccept, Slice};
@@ -85,6 +85,7 @@ struct Data {
     n4_cp: SocketAddrV4,
     n4_up: SocketAddrV4,
     n4: Option<n4::Link>,
+    external_upf: bool,
 }
 impl Data {
     fn delete_n4(&mut self) -> Result<(), Error> {
@@ -104,7 +105,7 @@ pub struct Amf {
     setup_response: Vec<u8>,
     serving_network: String,
     accept: RegistrationAccept,
-    auth: AuthService,
+    auth: Box<dyn AuthBackend>,
     guami: context::Guami,
     data: Option<Data>,
 }
@@ -116,6 +117,32 @@ impl Amf {
         opc: [u8; 16],
         next_sqn: u64,
     ) -> Result<Self, Error> {
+        config
+            .ensure_synthetic_subscriber()
+            .map_err(|_| Error::Config)?;
+        let serving_network = config
+            .network
+            .plmn()
+            .map_err(|_| Error::Config)?
+            .serving_network_name();
+        let supi = Supi::from_imsi(&config.imsi()).map_err(|_| Error::Config)?;
+        let mut auth = AuthService::new(1, 1, true);
+        auth.provision(
+            Subscriber::new(
+                supi.clone(),
+                key,
+                opc,
+                next_sqn,
+                vec![serving_network.clone()],
+            )
+            .map_err(Error::Authentication)?,
+        )
+        .map_err(Error::Authentication)?;
+        Self::new_with_auth(config, Box::new(auth))
+    }
+
+    /// Inject a trusted authenticated AUSF client; no long-term subscriber keys in AMF.
+    pub fn new_with_auth(config: &Config, auth: Box<dyn AuthBackend>) -> Result<Self, Error> {
         config
             .ensure_synthetic_subscriber()
             .map_err(|_| Error::Config)?;
@@ -139,18 +166,6 @@ impl Amf {
             sst: n.sst,
         })?;
         let supi = Supi::from_imsi(&config.imsi()).map_err(|_| Error::Config)?;
-        let mut auth = AuthService::new(1, 1, true);
-        auth.provision(
-            Subscriber::new(
-                supi.clone(),
-                key,
-                opc,
-                next_sqn,
-                vec![serving_network.clone()],
-            )
-            .map_err(Error::Authentication)?,
-        )
-        .map_err(Error::Authentication)?;
         // Single bounded context, synthetic temporary ID, not general allocation!
         let guti = Guti::new(
             plmn.clone(),
@@ -214,6 +229,7 @@ impl Amf {
                 n4_cp,
                 n4_up,
                 n4: None,
+                external_upf: config.planned.contains_key("upf_dn_adapter"),
             })
         } else {
             None
@@ -230,6 +246,9 @@ impl Amf {
     }
     pub fn n3_addresses(&self) -> Option<(SocketAddrV4, SocketAddrV4)> {
         self.data.as_ref().map(|d| (d.upf, d.ran_peer))
+    }
+    pub fn external_upf(&self) -> bool {
+        self.data.as_ref().is_some_and(|d| d.external_upf)
     }
     pub fn association(&mut self) -> Access<'_> {
         Access {
@@ -282,6 +301,11 @@ impl Access<'_> {
             .map(|d| &d.manager)
     }
     /// Stop the isolated user plane, delete PFCP session, and release local allocation.
+    pub fn heartbeat_n4(&mut self) -> Result<(), Error> {
+        let data = self.amf.data.as_mut().ok_or(Error::State)?;
+        data.n4.as_mut().ok_or(Error::State)?.heartbeat()?;
+        Ok(())
+    }
     pub fn finish_data(&mut self) -> Result<(), Error> {
         let ue = self.ue.as_mut().ok_or(Error::State)?;
         let data = self.amf.data.as_mut().ok_or(Error::State)?;
@@ -320,7 +344,7 @@ impl Access<'_> {
                 self.validate_location(&message.location)?;
                 let mut controller = Controller::default();
                 let auth = controller.begin(
-                    &mut self.amf.auth,
+                    self.amf.auth.as_mut(),
                     &message.nas,
                     &self.amf.serving_network,
                 )?;
@@ -347,8 +371,14 @@ impl Access<'_> {
                     State::AwaitingAuthentication(_) => {
                         let nas = ue
                             .controller
-                            .authentication_response(&mut self.amf.auth, &msg.nas)?;
-                        downlink(ue, nas, Status::SecurityModeRequested)
+                            .authentication_response(self.amf.auth.as_mut(), &msg.nas)?;
+                        let status =
+                            if matches!(ue.controller.state(), State::AwaitingAuthentication(_)) {
+                                Status::AuthenticationRequested
+                            } else {
+                                Status::SecurityModeRequested
+                            };
+                        downlink(ue, nas, status)
                     }
                     State::AwaitingSecurityMode(_) => {
                         let nas = ue
@@ -432,6 +462,7 @@ impl Access<'_> {
                             resources,
                             *data.upf.ip(),
                             *data.ran_peer.ip(),
+                            data.external_upf,
                         ) {
                             Ok(link) => link,
                             Err(e) => {

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! Synthetic collocated P/I/S-CSCF roles, strict UDP SIP lab. No public network.
 pub mod aka;
+pub mod pdu;
 use icell_hss_diameter::Backend;
 use ims_sip::{Message, StartLine};
 use std::{
@@ -83,6 +84,18 @@ struct MessageTxn {
     cseq: u32,
     deadline: Instant,
 }
+#[derive(Clone, PartialEq, Eq)]
+enum Offer {
+    Rtp(SocketAddr),
+    Msrp(String),
+}
+/// Exact negotiated MSRP paths and identities; only exists for confirmed,
+/// live registered participants. Caller creates the loopback TCP endpoint.
+pub struct MsrpBinding {
+    pub caller: icell_msrp::SessionRoute,
+    pub callee: icell_msrp::SessionRoute,
+    pub permit: icell_msrp::imdn::SessionPermit,
+}
 struct Call {
     caller: String,
     callee: String,
@@ -93,12 +106,14 @@ struct Call {
     via: String,
     cseq: u32,
     state: CallState,
-    caller_media: SocketAddr,
-    callee_media: Option<SocketAddr>,
+    caller_offer: Offer,
+    callee_offer: Option<Offer>,
+    msrp_control: Option<icell_msrp::imdn::SessionControl>,
     deadline: Instant,
 }
 pub struct Service<B: Backend> {
     socket: UdpSocket,
+    virtual_pcscf: Option<SocketAddr>,
     backend: B,
     realm: String,
     scscf: String,
@@ -214,6 +229,9 @@ fn relay_response(m: &Message<'_>, via: &str) -> Result<Vec<u8>, Error> {
 /// Narrow synthetic SDP: one loopback IPv4 audio stream, dynamic PT 96,
 /// L16/8000/1, no ICE/SRTP/RTCP negotiation or real audio codec.
 pub fn media_offer(m: &Message<'_>) -> Result<SocketAddr, Error> {
+    media_offer_for(m, Ipv4Addr::LOCALHOST)
+}
+fn media_offer_for(m: &Message<'_>, expected_ip: Ipv4Addr) -> Result<SocketAddr, Error> {
     if one(m, "content-type")? != "application/sdp" {
         return Err(Error::Invalid);
     }
@@ -226,7 +244,7 @@ pub fn media_offer(m: &Message<'_>) -> Result<SocketAddr, Error> {
             return Err(Error::Invalid);
         }
         if let Some(c) = line.strip_prefix("c=") {
-            if connection || c != "IN IP4 127.0.0.1" {
+            if connection || c != format!("IN IP4 {expected_ip}") {
                 return Err(Error::Policy);
             }
             connection = true;
@@ -255,10 +273,100 @@ pub fn media_offer(m: &Message<'_>) -> Result<SocketAddr, Error> {
     if !connection || !rtpmap {
         return Err(Error::Invalid);
     }
-    Ok(SocketAddr::from((
-        Ipv4Addr::LOCALHOST,
-        port.ok_or(Error::Invalid)?,
-    )))
+    Ok(SocketAddr::from((expected_ip, port.ok_or(Error::Invalid)?)))
+}
+/// Single loopback TCP/MSRP text session, offer actpass / answer passive.
+/// RFC 4975 path and accept attributes; RFC 6135 bounded setup subset.
+/// The active caller initiates the MSRP connection after SIP ACK.
+fn msrp_offer(m: &Message<'_>, expected_ip: Ipv4Addr, answer: bool) -> Result<String, Error> {
+    if expected_ip != Ipv4Addr::LOCALHOST || one(m, "content-type")? != "application/sdp" {
+        return Err(Error::Policy);
+    }
+    let s = std::str::from_utf8(m.body()).map_err(|_| Error::Invalid)?;
+    let mut path = None;
+    let mut port = None;
+    let mut conn = false;
+    let mut types = false;
+    let mut wrapped = false;
+    let mut setup = false;
+    for line in s.split("\r\n") {
+        if line.contains(['\r', '\n']) {
+            return Err(Error::Invalid);
+        }
+        if let Some(c) = line.strip_prefix("c=") {
+            if conn || c != "IN IP4 127.0.0.1" {
+                return Err(Error::Policy);
+            }
+            conn = true;
+        } else if let Some(media) = line.strip_prefix("m=message ") {
+            let p = media
+                .strip_suffix(" TCP/MSRP *")
+                .ok_or(Error::Invalid)?
+                .parse::<u16>()
+                .map_err(|_| Error::Invalid)?;
+            if p < 1024 || port.replace(p).is_some() {
+                return Err(Error::Invalid);
+            }
+        } else if line.starts_with("m=") {
+            return Err(Error::Invalid);
+        } else if let Some(p) = line.strip_prefix("a=path:") {
+            if path.replace(p).is_some() {
+                return Err(Error::Invalid);
+            }
+        } else if line == "a=accept-types:message/cpim" {
+            if types {
+                return Err(Error::Invalid);
+            }
+            types = true;
+        } else if line == "a=accept-wrapped-types:text/plain message/imdn+xml" {
+            if wrapped {
+                return Err(Error::Invalid);
+            }
+            wrapped = true;
+        } else if line
+            == if answer {
+                "a=setup:passive"
+            } else {
+                "a=setup:actpass"
+            }
+        {
+            if setup {
+                return Err(Error::Invalid);
+            }
+            setup = true;
+        } else if line.starts_with("a=") {
+            return Err(Error::Invalid);
+        }
+    }
+    if !conn || !types || !wrapped || !setup {
+        return Err(Error::Invalid);
+    }
+    let p = port.ok_or(Error::Invalid)?;
+    let route = path.ok_or(Error::Invalid)?;
+    let prefix = format!("msrp://127.0.0.1:{p}/");
+    let token = route
+        .strip_prefix(&prefix)
+        .and_then(|r| r.strip_suffix(";tcp"))
+        .ok_or(Error::Policy)?;
+    if !(4..=64).contains(&token.len())
+        || !token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-._+".contains(&b))
+    {
+        return Err(Error::Invalid);
+    }
+    Ok(route.into())
+}
+fn parse_offer(m: &Message<'_>, ip: Ipv4Addr) -> Result<Offer, Error> {
+    if std::str::from_utf8(m.body())
+        .map_err(|_| Error::Invalid)?
+        .split("\r\n")
+        .any(|x| x.starts_with("m=message "))
+    {
+        Ok(Offer::Msrp(msrp_offer(m, ip, false)?))
+    } else {
+        Ok(Offer::Rtp(media_offer_for(m, ip)?))
+    }
 }
 impl<B: Backend> Service<B> {
     pub async fn bind(config: Config, backend: B) -> Result<Self, Error> {
@@ -293,6 +401,7 @@ impl<B: Backend> Service<B> {
         }
         Ok(Self {
             socket: UdpSocket::bind(local).await?,
+            virtual_pcscf: None,
             backend,
             realm: config.realm,
             scscf: config.scscf,
@@ -327,10 +436,46 @@ impl<B: Backend> Service<B> {
         {
             return None;
         }
+        let (Offer::Rtp(caller), Some(Offer::Rtp(callee))) = (&c.caller_offer, &c.callee_offer)
+        else {
+            return None;
+        };
         Some(MediaBinding {
-            caller: c.caller_media,
-            callee: c.callee_media?,
+            caller: *caller,
+            callee: *callee,
             payload_type: 96,
+        })
+    }
+    pub fn msrp_binding(&self, id: &str) -> Option<MsrpBinding> {
+        let c = self.calls.get(id)?;
+        if c.state != CallState::Confirmed
+            || c.deadline <= Instant::now()
+            || !self.registered(&c.caller)
+            || !self.registered(&c.callee)
+        {
+            return None;
+        }
+        let (Offer::Msrp(a), Some(Offer::Msrp(b))) = (&c.caller_offer, &c.callee_offer) else {
+            return None;
+        };
+        let permit = c.msrp_control.as_ref()?.permit();
+        if !permit.active() {
+            return None;
+        }
+        Some(MsrpBinding {
+            permit,
+            caller: icell_msrp::SessionRoute {
+                local_path: a.clone(),
+                remote_path: b.clone(),
+                local_identity: c.caller.clone(),
+                remote_identity: c.callee.clone(),
+            },
+            callee: icell_msrp::SessionRoute {
+                local_path: b.clone(),
+                remote_path: a.clone(),
+                local_identity: c.callee.clone(),
+                remote_identity: c.caller.clone(),
+            },
         })
     }
     /// One bounded datagram dispatch from trusted synthetic lab peers.
@@ -359,7 +504,7 @@ impl<B: Backend> Service<B> {
         }
         Ok(format!(
             "SIP/2.0/UDP {};branch=z9hG4bKlab-{id}-{seq}",
-            self.local_addr()?
+            self.virtual_pcscf.unwrap_or(self.local_addr()?)
         ))
     }
     /// P-CSCF: bounded packet and source/Via binding; no user-supplied routes.
@@ -566,6 +711,9 @@ impl<B: Backend> Service<B> {
         }
         let dest_peer = destination.peer;
         let dest_contact = destination.contact.clone();
+        let registration_deadline = destination
+            .expires
+            .min(self.registrations.get(caller).ok_or(Error::Policy)?.expires);
         let via = self.proxy_via(id, m.cseq())?;
         match kind {
             "INVITE" => {
@@ -576,7 +724,21 @@ impl<B: Backend> Service<B> {
                 {
                     return Err(Error::State);
                 }
-                let media = media_offer(m)?;
+                let std::net::IpAddr::V4(ip) = peer.ip() else {
+                    return Err(Error::Policy);
+                };
+                let media = parse_offer(m, ip)?;
+                let msrp_control =
+                    matches!(&media, Offer::Msrp(_)).then(icell_msrp::imdn::SessionControl::new);
+                if self
+                    .calls
+                    .values()
+                    .any(|c| c.caller_offer == media || c.callee_offer.as_ref() == Some(&media))
+                {
+                    if matches!(&media, Offer::Msrp(_)) {
+                        return Err(Error::State);
+                    }
+                }
                 let wire = forward(m, &via, &dest_contact)?;
                 self.calls.insert(
                     id.into(),
@@ -590,8 +752,9 @@ impl<B: Backend> Service<B> {
                         via: one(m, "via")?.into(),
                         cseq: m.cseq(),
                         state: CallState::Invite,
-                        caller_media: media,
-                        callee_media: None,
+                        caller_offer: media,
+                        callee_offer: None,
+                        msrp_control,
                         deadline: Instant::now() + Duration::from_secs(30),
                     },
                 );
@@ -617,11 +780,17 @@ impl<B: Backend> Service<B> {
                     }
                     c.state = CallState::Confirmed;
                     c.deadline = Instant::now() + Duration::from_secs(300);
+                    if let Some(control) = &c.msrp_control {
+                        control.activate_until(c.deadline.min(registration_deadline));
+                    }
                 } else {
                     if c.state != CallState::Confirmed || m.cseq() <= c.cseq {
                         return Err(Error::State);
                     }
                     c.state = CallState::Bye;
+                    if let Some(control) = &c.msrp_control {
+                        control.revoke();
+                    }
                     c.cseq = m.cseq();
                     c.via = one(m, "via")?.into();
                     c.deadline = Instant::now() + Duration::from_secs(30);
@@ -736,11 +905,17 @@ impl<B: Backend> Service<B> {
             match code {
                 100..=199 => {}
                 200 => {
-                    let media = media_offer(m)?;
-                    if media == c.caller_media {
+                    let std::net::IpAddr::V4(ip) = peer.ip() else {
+                        return Err(Error::Policy);
+                    };
+                    let media = match &c.caller_offer {
+                        Offer::Rtp(_) => Offer::Rtp(media_offer_for(m, ip)?),
+                        Offer::Msrp(_) => Offer::Msrp(msrp_offer(m, ip, true)?),
+                    };
+                    if media == c.caller_offer {
                         return Err(Error::Policy);
                     }
-                    c.callee_media = Some(media);
+                    c.callee_offer = Some(media);
                     c.to = to.into();
                     c.state = CallState::Accepted;
                 }
@@ -1280,5 +1455,449 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(s.local_addr().unwrap(), SocketAddr::V4(addr));
+    }
+    // Independent synthetic UE SIP packets carried over actual loopback N3 UDP.
+    // Active session resources are authorized by the SMF manager test fixture;
+    // actual protected NAS PDU authorization is covered separately in smf-session.
+    #[tokio::test(flavor = "current_thread")]
+    async fn two_pdu_ues_ims_aka_sip_and_rtp_over_actual_gtpu() {
+        use icell_gtpu::{Extension, Kind, Packet, PDU_SESSION_CONTAINER};
+        use icell_identity::Supi;
+        use icell_session::{
+            Authorization, DnnPolicy, Manager, RanPeer, Resources, SessionKey, Slice,
+        };
+        let a = socket().await;
+        let b = socket().await;
+        let (SocketAddr::V4(ar), SocketAddr::V4(br)) =
+            (a.local_addr().unwrap(), b.local_addr().unwrap())
+        else {
+            panic!()
+        };
+        let mut manager = Manager::new(Ipv4Addr::new(10, 45, 0, 0), 24, 4).unwrap();
+        let mut allocations = Vec::new();
+        for (imsi, down) in [("001010000000001", 101), ("001010000000002", 102)] {
+            let supi = Supi::from_imsi(imsi).unwrap();
+            let key = SessionKey::new(supi.clone(), 1).unwrap();
+            let slice = Slice { sst: 1, sd: None };
+            let auth =
+                Authorization::from_trusted_policy(supi, DnnPolicy::new("ims", slice, 5).unwrap());
+            let r = manager.prepare(key.clone(), "ims", slice, &auth).unwrap();
+            manager
+                .activate(
+                    &key,
+                    RanPeer {
+                        ip: Ipv4Addr::LOCALHOST,
+                        teid: down,
+                    },
+                )
+                .unwrap();
+            allocations.push((key, r));
+        }
+        let (ak, aa) = allocations.remove(0);
+        let (_bk, bb) = allocations.remove(0);
+        let pcscf = SocketAddrV4::new(Ipv4Addr::new(10, 45, 1, 1), 5060);
+        let mut access = pdu::Access::bind(
+            config(),
+            Hss { sqn: Cell::new(0) },
+            pcscf,
+            vec![
+                pdu::Binding {
+                    resources: aa,
+                    public_identity: A.into(),
+                    ran: ar,
+                },
+                pdu::Binding {
+                    resources: bb,
+                    public_identity: B.into(),
+                    ran: br,
+                },
+            ],
+        )
+        .await
+        .unwrap();
+        let ue_a = SocketAddrV4::new(aa.ue_ipv4, 5060);
+        let ue_b = SocketAddrV4::new(bb.ue_ipv4, 5060);
+        async fn transmit<Bk: Backend>(
+            access: &mut pdu::Access<Bk>,
+            manager: &Manager,
+            ran: &UdpSocket,
+            r: Resources,
+            src: SocketAddrV4,
+            dst: SocketAddrV4,
+            content: &[u8],
+        ) -> Result<(), Error> {
+            let ip = pdu::udp_packet(src, dst, content)?;
+            let qfi = [0x10, r.default_qfi];
+            let wire = Packet {
+                kind: Kind::GPdu,
+                teid: r.upf_teid,
+                sequence: None,
+                n_pdu: None,
+                extensions: vec![Extension {
+                    kind: PDU_SESSION_CONTAINER,
+                    content: &qfi,
+                }],
+                payload: &ip,
+            }
+            .encode()
+            .unwrap();
+            ran.send_to(&wire, access.local_addr()?).await?;
+            access.step(manager).await
+        }
+        async fn down(ran: &UdpSocket, teid: u32, dest: SocketAddrV4) -> Vec<u8> {
+            let raw = read(ran).await;
+            let p = Packet::decode(&raw).unwrap();
+            assert_eq!(p.teid, teid);
+            assert_eq!(&p.payload[16..20], &dest.ip().octets());
+            assert_eq!(
+                u16::from_be_bytes([p.payload[22], p.payload[23]]),
+                dest.port()
+            );
+            p.payload[28..].to_vec()
+        }
+        for (ran, r, ue, public, private, down_teid) in [
+            (&a, aa, ue_a, A, "alice@ims.invalid", 101),
+            (&b, bb, ue_b, B, "bob@ims.invalid", 102),
+        ] {
+            let to = format!("<{public}>");
+            let from = format!("{to};tag=ua");
+            let contact = format!("<sip:ua@{ue}>");
+            let extra = format!("Contact: {contact}\r\nExpires: 300\r\n");
+            let uri = format!("sip:{REALM}");
+            let q = req(
+                "REGISTER",
+                &uri,
+                SocketAddr::V4(ue),
+                &from,
+                &to,
+                "reg-pdu",
+                1,
+                &extra,
+                &[],
+            );
+            transmit(&mut access, &manager, ran, r, ue, pcscf, &q)
+                .await
+                .unwrap();
+            let response = down(ran, down_teid, ue).await;
+            let m = Message::parse(&response).unwrap();
+            assert!(matches!(m.start(), StartLine::Response { code: 401, .. }));
+            let c = aka::parse(one(&m, "www-authenticate").unwrap()).unwrap();
+            let nonce = c["nonce"];
+            let res = aka::verify_autn(&K, &OPC, nonce, &mut 0).unwrap();
+            let cnonce = "abcdef012345";
+            let digest = aka::digest(private, REALM, &res, nonce, cnonce, &uri);
+            let auth=format!("{extra}Authorization: Digest username=\"{private}\", realm=\"{REALM}\", nonce=\"{nonce}\", uri=\"{uri}\", algorithm=AKAv1-MD5, qop=auth, nc=00000001, cnonce=\"{cnonce}\", response=\"{}\"\r\n",digest.as_str());
+            let q = req(
+                "REGISTER",
+                &uri,
+                SocketAddr::V4(ue),
+                &from,
+                &to,
+                "reg-pdu",
+                2,
+                &auth,
+                &[],
+            );
+            transmit(&mut access, &manager, ran, r, ue, pcscf, &q)
+                .await
+                .unwrap();
+            assert!(matches!(
+                Message::parse(&down(ran, down_teid, ue).await)
+                    .unwrap()
+                    .start(),
+                StartLine::Response { code: 200, .. }
+            ));
+        }
+        assert!(access.registered(A) && access.registered(B));
+        let from = format!("<{A}>;tag=alice");
+        let to = format!("<{B}>");
+        let tagged = format!("{to};tag=bob");
+        let id = "pdu-call";
+        let media_a = SocketAddrV4::new(aa.ue_ipv4, 16000);
+        let media_b = SocketAddrV4::new(bb.ue_ipv4, 16002);
+        let sd = |ip: Ipv4Addr, port| {
+            String::from_utf8(sdp(port))
+                .unwrap()
+                .replace("127.0.0.1", &ip.to_string())
+                .into_bytes()
+        };
+        let q = req(
+            "INVITE",
+            B,
+            SocketAddr::V4(ue_a),
+            &from,
+            &to,
+            id,
+            1,
+            "Content-Type: application/sdp\r\n",
+            &sd(aa.ue_ipv4, 16000),
+        );
+        transmit(&mut access, &manager, &a, aa, ue_a, pcscf, &q)
+            .await
+            .unwrap();
+        let invite = down(&b, 102, ue_b).await;
+        let m = Message::parse(&invite).unwrap();
+        let resp = answer(&m, &tagged, &sd(bb.ue_ipv4, 16002));
+        transmit(&mut access, &manager, &b, bb, ue_b, pcscf, &resp)
+            .await
+            .unwrap();
+        assert!(matches!(
+            Message::parse(&down(&a, 101, ue_a).await).unwrap().start(),
+            StartLine::Response { code: 200, .. }
+        ));
+        let media = icell_rtp::Packet {
+            marker: true,
+            payload_type: 96,
+            sequence: 1,
+            timestamp: 160,
+            ssrc: 1,
+            payload: &[1, 2, 3, 4],
+        }
+        .encode()
+        .unwrap();
+        assert!(
+            transmit(&mut access, &manager, &a, aa, media_a, media_b, &media)
+                .await
+                .is_err()
+        );
+        let ack = req(
+            "ACK",
+            B,
+            SocketAddr::V4(ue_a),
+            &from,
+            &tagged,
+            id,
+            1,
+            "",
+            &[],
+        );
+        transmit(&mut access, &manager, &a, aa, ue_a, pcscf, &ack)
+            .await
+            .unwrap();
+        assert!(matches!(
+            Message::parse(&down(&b, 102, ue_b).await).unwrap().start(),
+            StartLine::Request { method: "ACK", .. }
+        ));
+        assert_eq!(
+            access.media_binding(id).unwrap().caller,
+            SocketAddr::V4(media_a)
+        );
+        transmit(&mut access, &manager, &a, aa, media_a, media_b, &media)
+            .await
+            .unwrap();
+        assert_eq!(
+            icell_rtp::Packet::decode(&down(&b, 102, media_b).await)
+                .unwrap()
+                .payload,
+            &[1, 2, 3, 4]
+        );
+        let back = icell_rtp::Packet {
+            marker: true,
+            payload_type: 96,
+            sequence: 1,
+            timestamp: 160,
+            ssrc: 2,
+            payload: &[9, 8, 7, 6],
+        }
+        .encode()
+        .unwrap();
+        transmit(&mut access, &manager, &b, bb, media_b, media_a, &back)
+            .await
+            .unwrap();
+        assert_eq!(
+            icell_rtp::Packet::decode(&down(&a, 101, media_a).await)
+                .unwrap()
+                .payload,
+            &[9, 8, 7, 6]
+        );
+        let bye = req(
+            "BYE",
+            B,
+            SocketAddr::V4(ue_a),
+            &from,
+            &tagged,
+            id,
+            2,
+            "",
+            &[],
+        );
+        transmit(&mut access, &manager, &a, aa, ue_a, pcscf, &bye)
+            .await
+            .unwrap();
+        let bye_wire = down(&b, 102, ue_b).await;
+        let m = Message::parse(&bye_wire).unwrap();
+        transmit(
+            &mut access,
+            &manager,
+            &b,
+            bb,
+            ue_b,
+            pcscf,
+            &answer(&m, &tagged, &[]),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            Message::parse(&down(&a, 101, ue_a).await).unwrap().start(),
+            StartLine::Response { code: 200, .. }
+        ));
+        assert!(access.media_binding(id).is_none());
+        assert!(
+            transmit(&mut access, &manager, &a, aa, media_a, media_b, &media)
+                .await
+                .is_err()
+        );
+        manager.release(&ak);
+        let options = req(
+            "OPTIONS",
+            &format!("sip:{REALM}"),
+            SocketAddr::V4(ue_a),
+            &from,
+            &format!("<sip:service@{REALM}>"),
+            "opt-pdu",
+            1,
+            "",
+            &[],
+        );
+        assert!(
+            transmit(&mut access, &manager, &a, aa, ue_a, pcscf, &options)
+                .await
+                .is_err()
+        );
+    }
+    #[tokio::test(flavor = "current_thread")]
+    async fn authenticated_sip_sdp_msrp_cpim_and_imdn_actual_clients() {
+        use icell_msrp::imdn::{Content, Endpoint, Status};
+        use tokio::net::TcpStream;
+        let mut s = Service::bind(config(), Hss { sqn: Cell::new(0) })
+            .await
+            .unwrap();
+        let a = socket().await;
+        let b = socket().await;
+        let src = a.local_addr().unwrap();
+        let dst = s.local_addr().unwrap();
+        register(
+            &mut s,
+            &a,
+            A,
+            "alice@ims.invalid",
+            "rcs-reg-a",
+            &mut 0,
+            false,
+        )
+        .await
+        .unwrap();
+        register(&mut s, &b, B, "bob@ims.invalid", "rcs-reg-b", &mut 0, false)
+            .await
+            .unwrap();
+        let listener = icell_msrp::bind_loopback(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let offer_port = socket().await.local_addr().unwrap().port();
+        let offer_path = format!("msrp://127.0.0.1:{offer_port}/alice-rcs;tcp");
+        let answer_path = format!("msrp://127.0.0.1:{}/bob-rcs;tcp", addr.port());
+        let sdp = |port: u16, path: &str, setup: &str| {
+            format!("v=0\r\no=lab 1 1 IN IP4 127.0.0.1\r\ns=lab\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=message {port} TCP/MSRP *\r\na=path:{path}\r\na=setup:{setup}\r\na=accept-types:message/cpim\r\na=accept-wrapped-types:text/plain message/imdn+xml\r\n").into_bytes()
+        };
+        let from = format!("<{A}>;tag=alice");
+        let to = format!("<{B}>");
+        let tagged = format!("{to};tag=bob");
+        let id = "rcs-call";
+        a.send_to(
+            &req(
+                "INVITE",
+                B,
+                src,
+                &from,
+                &to,
+                id,
+                1,
+                "Content-Type: application/sdp\r\n",
+                &sdp(offer_port, &offer_path, "actpass"),
+            ),
+            dst,
+        )
+        .await
+        .unwrap();
+        s.step().await.unwrap();
+        let offer = read(&b).await;
+        let m = Message::parse(&offer).unwrap();
+        b.send_to(
+            &answer(&m, &tagged, &sdp(addr.port(), &answer_path, "passive")),
+            dst,
+        )
+        .await
+        .unwrap();
+        s.step().await.unwrap();
+        assert!(matches!(
+            Message::parse(&read(&a).await).unwrap().start(),
+            StartLine::Response { code: 200, .. }
+        ));
+        assert!(s.msrp_binding(id).is_none());
+        a.send_to(&req("ACK", B, src, &from, &tagged, id, 1, "", &[]), dst)
+            .await
+            .unwrap();
+        s.step().await.unwrap();
+        assert!(matches!(
+            Message::parse(&read(&b).await).unwrap().start(),
+            StartLine::Request { method: "ACK", .. }
+        ));
+        let binding = s.msrp_binding(id).unwrap();
+        assert_eq!(binding.caller.local_path, offer_path);
+        assert_eq!(binding.callee.local_path, answer_path);
+        assert!(s.media_binding(id).is_none());
+        let caller_permit = binding.permit.clone();
+        let callee_permit = binding.permit.clone();
+        let retained = binding.permit.clone();
+        let receiver = async {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut ep = Endpoint::new_authorized(tcp, binding.callee, callee_permit).unwrap();
+            let msg = ep.receive_text().await.unwrap();
+            assert!(
+                matches!(msg.content,Content::Text{ref text,..} if text=="hello over negotiated MSRP")
+            );
+            ep.send_report(
+                "rcs-tx-rpt",
+                "rcs-wire-rpt",
+                "rcs-report",
+                "rcs-msg-1",
+                "2025-01-01T00:00:00Z",
+                Status::Delivered,
+            )
+            .await
+            .unwrap();
+        };
+        let sender = async {
+            let tcp = TcpStream::connect(addr).await.unwrap();
+            let mut ep = Endpoint::new_authorized(tcp, binding.caller, caller_permit).unwrap();
+            ep.send_text(
+                "rcs-tx-1",
+                "rcs-wire-1",
+                "rcs-msg-1",
+                "2025-01-01T00:00:00Z",
+                "hello over negotiated MSRP",
+            )
+            .await
+            .unwrap();
+            assert_eq!(ep.delivery_status("rcs-msg-1"), None);
+            ep.receive_report().await.unwrap();
+            assert_eq!(ep.delivery_status("rcs-msg-1"), Some(Status::Delivered));
+        };
+        tokio::join!(sender, receiver);
+        a.send_to(&req("BYE", B, src, &from, &tagged, id, 2, "", &[]), dst)
+            .await
+            .unwrap();
+        s.step().await.unwrap();
+        assert!(s.msrp_binding(id).is_none());
+        assert!(!retained.active());
+        let bye = read(&b).await;
+        let m = Message::parse(&bye).unwrap();
+        b.send_to(&answer(&m, &tagged, &[]), dst).await.unwrap();
+        s.step().await.unwrap();
+        assert!(matches!(
+            Message::parse(&read(&a).await).unwrap().start(),
+            StartLine::Response { code: 200, .. }
+        ));
     }
 }

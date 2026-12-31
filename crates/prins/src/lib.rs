@@ -5,6 +5,8 @@ use ring::{aead, hkdf};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
+mod response;
+pub use response::{N32fReformattedRspMsg, ResponseChannel, ResponseData, ResponsePolicy};
 const MAX: usize = 32768;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
@@ -311,6 +313,10 @@ pub struct Channel {
     mode: Option<Mode>,
 }
 impl Channel {
+    pub fn next_message_id(&self) -> Result<String, Error> {
+        u32::try_from(self.seq).map_err(|_| Error::Exhausted)?;
+        Ok(format!("{:016x}", self.seq))
+    }
     fn mode(&mut self, mode: Mode) -> Result<(), Error> {
         if self.mode.is_some_and(|m| m != mode) {
             return Err(Error::Policy);

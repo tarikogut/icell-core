@@ -23,7 +23,7 @@ This is **not a production IMS core**: no cryptographic SIP transport
 protection, IPsec/TLS/SRTP, actual separate CSCF network nodes, complete
 transaction timers/retransmissions/forking, service route, real SIM, Cx
 network signalling on this path, SDP offer/answer breadth, codec equipment,
-VoLTE/VoNR/QoS/PCF bearer integration, RCS MSRP/CPIM/presence or SMS TPDU/RPDU,
+VoLTE/VoNR/QoS/PCF bearer integration, full RCS presence/GSMA profile or SMS TPDU/RPDU,
 SMSC/store-and-forward. SIP MESSAGE is not operator SMS. Do not expose to
 real subscriber data or an untrusted machine. Loopback alone is not peer
 authentication; source binding in this strict local lab does not replace IMS
@@ -43,3 +43,30 @@ assignment, the complete synthetic SIP call and MESSAGE flow, and actual
 bidirectional RTP after ACK using exactly the SDP-confirmed endpoint binding.
 The caller explicitly closes RTP endpoint objects when BYE removes the SIP
 binding; no audio codec or actual voice media claim.
+
+## Synthetic active-PDU IMS access
+
+`pdu::Access` binds a loopback GTP-U UDP socket and a configurable virtual
+private IPv4 P-CSCF address; caller-provided bindings associate active SMF
+resources, exact simulated RAN outer UDP socket and HSS public identity.
+Existing UPF validation checks active TEID, direction/QFI, outer peer and
+inner IPv4 source. The bridge also validates inner UDP length/checksum,
+exact SIP destination and trusted public identity before dispatch, and
+wraps responses to active UE tunnels. SDP addresses must match the
+authorized private UE source. Synthetic RTP packets are relayed only
+between exact confirmed-call media endpoints, with matching RTP payload
+type; before ACK, after BYE and after PDU release they fail closed.
+The actual two-UE loopback GTP-U test verifies AKA REGISTER, INVITE/ACK,
+bidirectional synthetic RTP and BYE. This is NOT a native UE/VoNR test;
+SMF PDU state is simulated, no RF, OS TUN/IP forwarding, dedicated 5QI1
+voice QoS, IMS IPsec security association or production media path.
+The separate SMF protected NAS ePCO test verifies P-CSCF discovery and
+keeps IMS-VoPS feature support false.
+
+Authenticated SIP/SDP MSRP negotiation is a separate single-media loopback
+profile (TCP/MSRP, CPIM text and IMDN, actpass/passive). Confirmed ACK creates
+exact caller/callee path and identity routes plus a read-only SessionPermit;
+BYE or expiry revokes it. Actual two AKA-registered SIP UA test negotiates
+then transfers CPIM text and a separate application-confirmed delivery IMDN
+over real TCP; SIP MSRP sessions are loopback-only, not the synthetic private
+PDU bridge. No GSMA Universal Profile or real native RCS client certification.

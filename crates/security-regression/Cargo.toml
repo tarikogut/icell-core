@@ -1,0 +1,16 @@
+[package]
+name = "icell-security-regression"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[dev-dependencies]
+diameter = { path = "../diameter" }
+ims-sip = { path = "../ims-sip" }
+icell-smpp = { path = "../smpp" }
+icell-msrp = { path = "../msrp" }
+icell-gtpv2c = { path = "../gtpv2c" }
+icell-gtpu = { path = "../gtpu" }
+icell-pfcp = { path = "../pfcp" }
+icell-nas-session = { path = "../nas-session" }

@@ -161,3 +161,165 @@ fn actual_linux_sctp_s1ap_authentication() {
     ue.send(1, &complete(&mut simulated, &r.payload)).unwrap();
     server.join().unwrap();
 }
+
+#[test]
+fn full_synthetic_lte_attach_real_s11_s8_erab_and_icmp() {
+    use icell_eps_nas::attach_accept::{
+        decode_attach_accept, encode_attach_complete, AttachComplete,
+    };
+    use icell_gtpu::{Kind, Packet};
+    use icell_mme::{
+        bearer::{qualified_apn, UdpBearer},
+        gateway::{Gateway, GatewayProfile},
+    };
+    use ran_codec::s1context::{
+        decode_initial_context_setup_request, encode_initial_context_setup_response,
+        ContextResponse,
+    };
+    use std::{net::UdpSocket, time::Duration};
+    let p = profile();
+    let enb = UdpSocket::bind("127.0.0.1:0").unwrap();
+    enb.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let enb_addr = match enb.local_addr().unwrap() {
+        std::net::SocketAddr::V4(v) => v,
+        _ => panic!("not IPv4"),
+    };
+    let gateway = Gateway::bind(GatewayProfile {
+        imsi: IMSI.into(),
+        apn: qualified_apn("internet", &p),
+        mme_ip: "127.0.0.1".parse().unwrap(),
+        enb: enb_addr,
+        s11: "127.0.0.1:0".parse().unwrap(),
+        pgw_s8c: "127.0.0.1:0".parse().unwrap(),
+        s1u: "127.0.0.1:0".parse().unwrap(),
+        sg_s8u: "127.0.0.1:0".parse().unwrap(),
+        pg_s8u: "127.0.0.1:0".parse().unwrap(),
+        ue: "10.45.0.2".parse().unwrap(),
+        gateway: "10.45.0.1".parse().unwrap(),
+    })
+    .unwrap();
+    let gw_cfg = gateway.profile().clone();
+    let backend = UdpBearer::new(
+        "127.0.0.1:0".parse().unwrap(),
+        gw_cfg.s11,
+        *gw_cfg.pgw_s8c.ip(),
+    )
+    .unwrap();
+    let worker = std::thread::spawn(move || gateway.run(Duration::from_secs(15)).unwrap());
+    let mut mme = Mme::new(p, K, OPC, 0).unwrap();
+    mme.enable_full_attach("internet", Box::new(backend))
+        .unwrap();
+    assert_eq!(
+        mme.handle(0, &setup()).unwrap().status,
+        Status::SetupComplete
+    );
+    let challenge = mme.handle(1, &initial()).unwrap();
+    assert_eq!(challenge.status, Status::AuthenticationChallenge);
+    let req_wire = DownlinkNasTransport::decode(&challenge.payload).unwrap();
+    let req = icell_eps_auth_nas::decode_authentication_request(&req_wire.nas).unwrap();
+    let m = icell_aka::milenage(&K, &OPC, req.rand, &[0, 0, 0, 0, 0, 1], &[0x80, 0]);
+    let kasme = derive_kasme(&m.ck, &m.ik, "001", "01", req.autn[..6].try_into().unwrap()).unwrap();
+    let expected_kenb = icell_eps_security::derive_kenb(&kasme, 0).unwrap();
+    let (res, mut ue) = peer(&challenge.payload);
+    let command = mme.handle(1, &res).unwrap();
+    assert_eq!(command.status, Status::SecurityModeCommand);
+    let complete = complete(&mut ue, &command.payload);
+    let information = mme.handle(1, &complete).unwrap();
+    assert_eq!(information.status, Status::EsmInformationRequest);
+    let down = DownlinkNasTransport::decode(&information.payload).unwrap();
+    assert_eq!(ue.unprotect(&down.nas).unwrap(), [2, 1, 0xd9]);
+    let information_response = [
+        2, 1, 0xda, 0x28, 9, 8, b'i', b'n', b't', b'e', b'r', b'n', b'e', b't',
+    ];
+    let esm = ue.protect(&information_response).unwrap();
+    let ctx = mme.handle(1, &ul(esm)).unwrap();
+    assert_eq!(ctx.status, Status::InitialContextSetup);
+    let ctx = decode_initial_context_setup_request(&ctx.payload).unwrap();
+    assert_eq!(ctx.bearer.uplink_ipv4, gw_cfg.s1u.ip().octets());
+    assert_eq!(ctx.security_key, expected_kenb);
+    let plain = ue.unprotect(&ctx.bearer.nas.unwrap()).unwrap();
+    let accept = decode_attach_accept(&plain).unwrap();
+    assert_eq!(accept.bearer.ipv4, gw_cfg.ue.octets());
+    assert_eq!(
+        (accept.bearer.ebi, accept.bearer.pti, accept.bearer.qci),
+        (5, 1, 9)
+    );
+    assert_eq!(accept.bearer.apn, "internet");
+    let capabilities = icell_s1ap::UeCapabilityInfo {
+        mme_ue_id: 1,
+        enb_ue_id: 7,
+        capability: vec![1, 2, 3],
+    }
+    .encode()
+    .unwrap();
+    assert_eq!(
+        mme.handle(1, &capabilities).unwrap().status,
+        Status::UeCapabilityReceived
+    );
+    let response = encode_initial_context_setup_response(ContextResponse {
+        mme_ue_id: 1,
+        enb_ue_id: 7,
+        ebi: 5,
+        downlink_ipv4: enb_addr.ip().octets(),
+        downlink_teid: 0x11223344,
+    })
+    .unwrap();
+    let pending = mme.handle(1, &response).unwrap();
+    assert_eq!(pending.status, Status::AccessCompletionPending);
+    assert!(!mme.attached());
+    let attach_complete = encode_attach_complete(AttachComplete { ebi: 5, pti: 0 }).unwrap();
+    let protected = ue.protect(&attach_complete).unwrap();
+    let done = mme.handle(1, &ul(protected)).unwrap();
+    assert_eq!(done.status, Status::Attached);
+    assert!(mme.attached());
+    fn sum(bytes: &[u8]) -> u16 {
+        let mut s = bytes
+            .chunks(2)
+            .map(|v| u32::from(u16::from_be_bytes([v[0], *v.get(1).unwrap_or(&0)])))
+            .sum::<u32>();
+        while s >> 16 != 0 {
+            s = (s & 0xffff) + (s >> 16);
+        }
+        !(s as u16)
+    }
+    let mut ip = vec![0u8; 31];
+    ip[0] = 0x45;
+    ip[2..4].copy_from_slice(&31u16.to_be_bytes());
+    ip[8] = 64;
+    ip[9] = 1;
+    ip[12..16].copy_from_slice(&gw_cfg.ue.octets());
+    ip[16..20].copy_from_slice(&gw_cfg.gateway.octets());
+    ip[20] = 8;
+    ip[24..].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7]);
+    let c = sum(&ip[20..]);
+    ip[22..24].copy_from_slice(&c.to_be_bytes());
+    let c = sum(&ip[..20]);
+    ip[10..12].copy_from_slice(&c.to_be_bytes());
+    let wire = Packet {
+        kind: Kind::GPdu,
+        teid: ctx.bearer.uplink_teid,
+        sequence: None,
+        n_pdu: None,
+        extensions: vec![],
+        payload: &ip,
+    }
+    .encode()
+    .unwrap();
+    enb.send_to(&wire, gw_cfg.s1u).unwrap();
+    let mut buf = [0; 2048];
+    let (n, source) = enb.recv_from(&mut buf).unwrap();
+    assert_eq!(source, std::net::SocketAddr::V4(gw_cfg.s1u));
+    let reply = Packet::decode(&buf[..n]).unwrap();
+    assert_eq!(reply.teid, 0x11223344);
+    assert_eq!(reply.payload[20], 0);
+    assert_eq!(&reply.payload[12..16], &gw_cfg.gateway.octets());
+    assert_eq!(&reply.payload[16..20], &gw_cfg.ue.octets());
+    assert_eq!(&reply.payload[24..], &ip[24..]);
+    assert_eq!(sum(&reply.payload[..20]), 0);
+    assert_eq!(sum(&reply.payload[20..]), 0);
+    mme.release().unwrap();
+    assert!(!mme.attached());
+    let stats = worker.join().unwrap();
+    assert!(stats.created && stats.modified && stats.deleted);
+    assert_eq!(stats.echoes, 1);
+}

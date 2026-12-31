@@ -16,5 +16,4 @@ icell-nas-security = { path = "../nas-security" }
 icell-nas-accept = { path = "../nas-accept" }
 zeroize = "1"
 
-[dev-dependencies]
 icell-aka = { path = "../aka" }

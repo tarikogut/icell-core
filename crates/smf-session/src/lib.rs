@@ -2,9 +2,10 @@
 //! In-process authenticated N1 session lifecycle. Trusted lab RAN provisioning
 //! is explicitly simulated; no real N2/PFCP or external packet forwarding.
 use icell_amf_nas::Controller;
-use icell_nas_session::{Accept, Ambr, Body, SessionMessage, Snssai};
+use icell_nas_session::{pco, Accept, Ambr, Body, SessionMessage, Snssai};
 use icell_nas_transport::{Direction, Transport};
 use icell_session::{Authorization, Manager, RanPeer, Resources, SessionKey, Slice};
+use std::net::Ipv4Addr;
 
 #[derive(Debug)]
 pub enum Error {
@@ -22,6 +23,7 @@ pub struct Pending {
     dnn: String,
     slice: Slice,
     resources: Resources,
+    pco_request: Option<pco::Request>,
 }
 impl Pending {
     pub fn resources(&self) -> Resources {
@@ -37,7 +39,7 @@ pub fn prepare(
     let supi = amf.registered_supi().ok_or(Error::NotRegistered)?.clone();
     let plain = amf.open_registered_nas(wire).map_err(Error::Nas)?;
     let t = Transport::decode(&plain).map_err(Error::Transport)?;
-    let sm = SessionMessage::decode(t.sm).map_err(Error::Sm)?;
+    let (sm, options) = SessionMessage::decode_with_epco(t.sm).map_err(Error::Sm)?;
     if t.direction != Direction::Uplink
         || !t.initial_request
         || !matches!(sm.body, Body::EstablishmentRequest { .. })
@@ -60,6 +62,11 @@ pub fn prepare(
         dnn,
         slice,
         resources,
+        pco_request: match options {
+            Some(pco::Options::Request(r)) => Some(r),
+            None => None,
+            _ => return Err(Error::UnexpectedMessage),
+        },
     })
 }
 /// Protected NAS Accept is constructed while UPF resources remain tentative.
@@ -86,11 +93,29 @@ pub fn build_accept(
     pending: Pending,
     ambr: Ambr,
 ) -> Result<AwaitingRan, Error> {
+    build_accept_with_pcscf(amf, manager, pending, ambr, None)
+}
+/// The P-CSCF address must come from trusted reachable IMS topology configuration.
+/// Returned only for an authorized IMS DNN session which actually requested it.
+pub fn build_accept_with_pcscf(
+    amf: &mut Controller,
+    manager: &mut Manager,
+    pending: Pending,
+    ambr: Ambr,
+    pcscf: Option<Ipv4Addr>,
+) -> Result<AwaitingRan, Error> {
     let result = (|| {
         if amf.registered_supi() != Some(&pending.key.supi) {
             return Err(Error::NotRegistered);
         }
         let resources = pending.resources;
+        let options = pending
+            .pco_request
+            .map(|r| pco::negotiate(r, &pending.dnn, true, pcscf))
+            .transpose()
+            .map_err(Error::Sm)?
+            .flatten()
+            .map(pco::Options::Response);
         let message = SessionMessage {
             session_id: pending.key.psi(),
             transaction_id: pending.pti,
@@ -107,7 +132,7 @@ pub fn build_accept(
                 }),
             }),
         }
-        .encode()
+        .encode_with_epco(options)
         .map_err(Error::Sm)?;
         let dl = Transport {
             direction: Direction::Downlink,
@@ -199,6 +224,7 @@ mod tests {
             dnn: "internet".into(),
             slice,
             resources,
+            pco_request: None,
         };
         let mut amf = Controller::default();
         assert!(matches!(
@@ -226,6 +252,7 @@ mod tests {
             dnn: "internet".into(),
             slice,
             resources,
+            pco_request: None,
         };
         let awaiting = AwaitingRan {
             pending,

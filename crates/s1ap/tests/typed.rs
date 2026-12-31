@@ -185,3 +185,16 @@ fn bad_res_and_context_rejected() {
     assert_eq!(mme.receive_res(wrong).err(), Some(auth::Error::Correlation));
     assert!(!mme.authenticated());
 }
+
+#[test]
+fn actual_independent_srsenb_initial_ue() {
+    let p =
+        InitialUeMessage::decode(&hex(include_str!("../fixtures/srsenb-initial-ue.hex"))).unwrap();
+    assert_eq!(p.enb_ue_id, 1);
+    assert_eq!(p.location.cell_id, 0x19b01);
+    assert_eq!(p.location.tac, 7);
+    assert_eq!(
+        auth::imsi_from_attach(&p.nas).unwrap().imsi(),
+        "001011234567890"
+    );
+}

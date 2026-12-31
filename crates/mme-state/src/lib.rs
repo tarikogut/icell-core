@@ -109,6 +109,13 @@ impl AttachLab {
         ))
     }
 
+    /// Caller has fully decoded the ordinary IPv4 PDN request and is
+    /// proceeding through separate actual subscription/session authorization.
+    pub fn start_validated_initial(packet: &[u8]) -> Result<(Self, Action), StartError> {
+        let (mut state, action) = Self::start_authentication_only(packet)?;
+        state.authentication_only = false;
+        Ok((state, action))
+    }
     pub fn phase(&self) -> Phase {
         self.phase
     }

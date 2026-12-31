@@ -14,7 +14,7 @@ No NAS security, transport, peer state, subscriber data, or real UE interop.
   Command/Complete (network-initiated path). No transaction correlation here.
 - Strict 256-byte ceiling, known message/body lengths, duplicate IE rejection.
   Valid standards variants outside the profile are deliberately rejected:
-  ePCO, QoS flow descriptions, multiple rules or filters, implicit defaults,
+  ePCO containers beyond the selected IPv4 P-CSCF signaling subset, QoS flow descriptions, multiple rules or filters, implicit defaults,
   other SSC or PDU types, mapped PLMN S-NSSAI, EPS interworking, timers, EAP and
   additional causes from later releases. No IP or QoS allocation/enforcement;
   this library never claims that an encoded acceptance is authorized.
@@ -31,3 +31,12 @@ Primary references (independent original code, no other core copied):
   https://www.etsi.org/deliver/etsi_ts/123000_123099/123003/15.05.00_60/ts_123003v150500p.pdf
 
 Synthetic byte fixtures, not an interoperability or protocol conformance test.
+
+P-CSCF IPv4 discovery: `decode_with_epco` preserves the selected request
+containers and `encode_with_epco` emits an explicit TLV-E IE 0x7B with
+container 0x000C (zero bytes request, four bytes response). The standalone
+`pco` value codec is also usable for classic EPS PCO IE framing. Unknown or
+duplicate logical units are rejected by this strict subset. The SMF only
+returns a requested address from trusted configured private IMS topology for
+an already-authorized IMS DNN. No DNS or IMS VoPS feature is synthesized.
+Source: [TS 24.008 Rel18 §10.5.6.3/.3A](https://www.etsi.org/deliver/etsi_ts/124000_124099/124008/18.06.00_60/ts_124008v180600p.pdf).

@@ -10,3 +10,35 @@ thread priority. No evidence of independent UE AKA or LTE Attach Complete
 from these runs. Linux in-tree synthetic SCTP auth test passed separately.
 No external network, actual carrier SIM or RF hardware used.
 Third corrected 6 PRB / 1.92 Msps run again reached SetupComplete; PRACH warning gone. The official UE remained at Waiting PHY to initialize for 38 seconds; no Initial UE Message observed. Runner exit 3. All test containers stopped and removed.
+
+
+PASS 2026-12-31, official ARM64 srsRAN4G release_23_11 source commit
+eea87b1d893ae58e0b08bc381730c502024ae71f; Docker --network none, ZMQ
+software radio only, 6 PRB at 1.92 Msps, explicit synthetic loopback profile.
+Opt-in FFTW_ESTIMATE interposer avoids expensive planning, never changes
+protocol messages or FFT buffer/dimension/sign. No RF hardware was used.
+Fixes verified with independent peer:
+- S1AP EUTRAN CGI is IE 100, not 10 (TS36.413).
+- KeNB derives from NAS Security Mode Complete uplink COUNT (TS33.401).
+- Authorized UE Capability Info Indication accepted before E-RAB response.
+- Attach Complete inner Activate Default EPS Bearer Context Accept PTI is 0
+  (TS24.301 section 6.3.2, figure 6.3.2.3; TS36.508 table 4.5A.16.4-3).
+Observed terminal marker excerpt (synthetic identity and no credentials):
+  MME procedure: SetupComplete
+  MME procedure: AuthenticationChallenge
+  MME procedure: SecurityModeCommand
+  MME procedure: EsmInformationRequest
+  MME procedure: InitialContextSetup
+  MME procedure: UeCapabilityReceived
+  MME procedure: AccessCompletionPending
+  MME procedure: Attached
+  Verified protected LTE Attach Complete, E-RAB response and accepted S11 Modify Bearer
+  Network attach successful. IP: 10.45.0.2
+  tun_srsue: inet 10.45.0.2/24
+  PING 10.45.0.1 from 10.45.0.2 tun_srsue
+  2 packets transmitted, 2 received, 0% packet loss
+  Verified S11/S8 Delete Session; ICMP replies forwarded: 2
+  Independent LTE Attach Complete and GTP-U data proved
+Runner exit 0. Only bounded single-subscriber IPv4 ICMP data to the synthetic
+PDN gateway, with controlled timer-driven teardown; not general Internet
+forwarding, UE-initiated detach, roaming or RF interoperability.
