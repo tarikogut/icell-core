@@ -1,0 +1,16 @@
+[package]
+name = "icell-lab-demo"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+description = "Offline synthetic interoperability milestone demonstration"
+
+[dependencies]
+icell-aka = { path = "../aka" }
+icell-identity = { path = "../identity" }
+icell-auth = { path = "../auth" }
+icell-amf-lab = { path = "../amf-lab" }
+icell-amf-state = { path = "../amf-state" }
+icell-nas-header = { path = "../nas-header" }
+icell-mme-state = { path = "../mme-state" }

@@ -1,0 +1,13 @@
+[package]
+name = "icell-auth"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+description = "Lab-only UDM/AUSF 5G-AKA challenge lifecycle"
+
+[dependencies]
+icell-identity = { path = "../identity" }
+icell-aka = { path = "../aka" }
+getrandom = "0.2"
+zeroize = "1"

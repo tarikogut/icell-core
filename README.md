@@ -23,6 +23,24 @@ The Registration Request codec reads registration type, follow-on flag, NAS key-
 
 This synthetic message contains an opaque identity and is for the codec test only. The transport-independent AMF state machine models fresh initial registration with separate trusted authentication and security-mode outcomes; it cannot complete via a plain incoming packet. It does not implement AKA, NAS MAC verification, NGAP, real UE registration or network services. Those adapters remain future work.
 
+## Milestone 2 — identity, 5G-AKA and LTE attach foundations
+
+- `icell-identity`: PLMN, IMSI-format SUCI framing, explicitly enabled lab null-scheme SUPI resolution, and 5G-GUTI. Encrypted SUCI remains opaque; no SIDF/ECIES.
+- `icell-aka`: Milenage, AUTN and 5G key derivation (XRES*, HXRES*, KAUSF, KSEAF), using RustCrypto. See [known-answer test sources](crates/aka/README.md).
+- `icell-auth`: in-memory UDM/ARPF and AUSF challenge lifecycle with OS randomness, SQN advancement, allowed serving network, single-use RES* confirmation and expiry. Only synthetic null-SUCI labs; no persistent store, AUTS resync or HTTP SBI.
+- `icell-amf-lab`: integrated initial registration request → identity → primary authentication with synthetic UE. Stops before NAS security and registration completion.
+- `icell-eps-nas` and `icell-mme-state`: [plain EPS Attach Request framing](crates/eps-nas/README.md) and [transport-independent LTE attach flow](crates/mme-state/README.md), using trusted synthetic events. No S1AP, live authentication, bearer or actual LTE attach.
+- `icell-lab-demo`: runnable offline demonstration.
+
+Run the entire workspace and demo:
+
+    cargo test --workspace --locked
+    cargo run --locked -p icell-lab-demo
+    docker build -t icell-core-lab:milestone2 .
+    docker run --rm --network none icell-core-lab:milestone2
+
+The demo uses only public synthetic test data and never opens a socket. It verifies a local 5G-AKA exchange and a synthetic LTE state machine. It is **not** a mobile core deployment, UERANSIM interop test, real attach, or real VoNR/VoLTE call. Security audit, protected NAS, NGAP/S1AP/SCTP, SBI, SMF/UPF, EPC bearers and IMS are not yet implemented.
+
 ## Planned architecture
 
 See [architecture and acceptance gates](docs/architecture.md). The source of truth is public 3GPP specifications; implementation and tests must remain original and traceable. Track independent interoperability separately from own simulator tests. No claims of 6G compliance until applicable standards are frozen and verification exists.
