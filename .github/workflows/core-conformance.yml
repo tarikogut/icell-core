@@ -53,7 +53,10 @@ jobs:
           rustup toolchain install 1.95.0 --profile minimal
           rustup default 1.95.0
           sudo apt-get update
-          sudo apt-get install -y postgresql postgresql-server-dev-all libsctp-dev
+          sudo apt-get install -y postgresql postgresql-client libsctp-dev
+          PG_BINDIR="$(find /usr/lib/postgresql -name initdb -type f -print | sort -V | tail -1 | xargs dirname)"
+          test -x "$PG_BINDIR/initdb"
+          echo "PG_BINDIR=$PG_BINDIR" >> "$GITHUB_ENV"
           test -d /proc/net/sctp || sudo modprobe sctp
       - name: Execute ignored integrations
         shell: bash
