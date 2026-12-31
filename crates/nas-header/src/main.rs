@@ -17,11 +17,28 @@ fn hex_bytes(input: &str) -> Result<Vec<u8>, &'static str> {
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
-    let text = args.next().ok_or("usage: icell-nas-header <hexadecimal>")?;
+    let first = args
+        .next()
+        .ok_or("usage: icell-nas-header [--registration] <hexadecimal>")?;
+    let registration = first == "--registration";
+    let text = if registration {
+        args.next().ok_or("a Registration Request is required")?
+    } else {
+        first
+    };
     if args.next().is_some() {
         return Err("provide one hexadecimal argument".into());
     }
     let packet = hex_bytes(&text)?;
+    if registration {
+        let request = icell_nas_header::registration::RegistrationRequest::decode(&packet)
+            .map_err(|e| format!("{e:?}"))?;
+        println!(
+            "{request:?}; optional_ie_count={}",
+            request.optional_ies().count()
+        );
+        return Ok(());
+    }
     let (header, rest) = Header::decode(&packet).map_err(|e| format!("{e:?}"))?;
     println!("{header:?}; opaque_payload_bytes={}", rest.len());
     Ok(())

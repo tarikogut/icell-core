@@ -5,8 +5,8 @@ Rust libraries implement protocol boundaries and pure state machines; separate N
 | Phase | Proposed work (not implemented unless marked) | Acceptance gate |
 | --- | --- | --- |
 | 0 | Plain 5GS NAS header library + CLI (implemented) | Offline unit tests and synthetic CLI examples |
-| 1 | TS 24.501 message schemas; NGAP generated from specification ASN.1; transport abstraction; bounded NF state | Malformed input tests, spec-derived vectors, independent codec interoperability |
-| 2 | AMF, UDM/UDR, AUSF and NRF; security model, NAS security and subscriber lifecycle | Test credentials only; independent simulated UE registration, authenticated negative cases |
+| 1 | TS 24.501 message schemas (Registration Request framing implemented, identity semantics pending); NGAP generated from specification ASN.1; transport abstraction; bounded NF state | Malformed input tests, spec-derived vectors, independent codec interoperability |
+| 2 | AMF initial registration workflow scaffold (implemented, trusted adapters pending), UDM/UDR, AUSF and NRF; security model, NAS security and subscriber lifecycle | Test credentials only; independent simulated UE registration, authenticated negative cases |
 | 3 | SMF, UPF, PFCP/GTP-U, PCF, QoS and metrics | Independent 5G SA data session, negative scenarios, traffic isolation |
 | 4 | LTE MME, HSS, S/P-GW, PCRF, S1AP, Diameter and GTP-C | Independent LTE attach and data; dedicated bearer and mobility tests |
 | 5 | EPS/5GS interworking, IMS integration boundaries, roaming and charging | Independent handover, policy, charging and voice tests with explicit unsupported-feature declarations |

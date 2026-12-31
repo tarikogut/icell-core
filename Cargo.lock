@@ -3,5 +3,12 @@
 version = 4
 
 [[package]]
+name = "icell-amf-state"
+version = "0.1.0"
+dependencies = [
+ "icell-nas-header",
+]
+
+[[package]]
 name = "icell-nas-header"
 version = "0.1.0"

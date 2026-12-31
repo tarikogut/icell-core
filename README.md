@@ -15,6 +15,14 @@ Run locally with an installed Rust toolchain:
 
 These are synthetic header-only vectors, not complete protocol messages. The CLI prints header metadata and remaining byte length only. No RF, real SIM credentials, live subscriber traffic, network listeners, or external APIs are used.
 
+## Milestone 1 — registration message framing and AMF workflow
+
+The Registration Request codec reads registration type, follow-on flag, NAS key-set indicator, bounded mobile-identity value and a documented subset of optional information element formats. Unknown or malformed optional formats are rejected rather than guessed; the actual identity and optional IE semantics are not yet validated. Its diagnostics redact identity values.
+
+    cargo run --offline -p icell-nas-header -- --registration '7e0041790004010203041001002e028020b171000155'
+
+This synthetic message contains an opaque identity and is for the codec test only. The transport-independent AMF state machine models fresh initial registration with separate trusted authentication and security-mode outcomes; it cannot complete via a plain incoming packet. It does not implement AKA, NAS MAC verification, NGAP, real UE registration or network services. Those adapters remain future work.
+
 ## Planned architecture
 
 See [architecture and acceptance gates](docs/architecture.md). The source of truth is public 3GPP specifications; implementation and tests must remain original and traceable. Track independent interoperability separately from own simulator tests. No claims of 6G compliance until applicable standards are frozen and verification exists.

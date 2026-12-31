@@ -1,0 +1,10 @@
+[package]
+name = "icell-amf-state"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+description = "Transport-independent 5GS initial registration workflow for the iCell lab"
+
+[dependencies]
+icell-nas-header = { path = "../nas-header" }

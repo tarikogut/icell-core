@@ -2,6 +2,8 @@
 //! Narrow plain 5GS NAS header codec; it does not decode or authenticate payloads.
 //! Source of wire layout: 3GPP TS 24.007 and TS 24.501.
 
+pub mod registration;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Header {
     Mobility {
