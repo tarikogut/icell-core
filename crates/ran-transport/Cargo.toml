@@ -1,0 +1,9 @@
+[package]
+name = "ran-transport"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Bounded Linux SCTP association transport for isolated RAN labs"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

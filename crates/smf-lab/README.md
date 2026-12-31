@@ -1,0 +1,3 @@
+# SMF lab integration
+
+Protected N1 SM establishment after authenticated AMF registration is connected to subscription/DNN/slice authorization, tentative resource allocation, and a trusted RAN confirmation before activation. The user-plane binding here is simulated locally; N2/N4 are not connected. Establishment Accept contains the allocated IPv4 address, default QoS rule and QFI. The lab demo tests rejection of an unauthorized DNN, replay, rollback after invalid peer confirmation, and successful IPv4 GTP-U exchange and local cleanup. Unsupported message types are refused; complete NAS release and remote teardown are not implemented.

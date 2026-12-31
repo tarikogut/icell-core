@@ -1,0 +1,17 @@
+[package]
+name = "icell-nrf-sbi"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Loopback-only HTTP/2 NRF laboratory API subset"
+
+[dependencies]
+icell-nrf = { path = "../nrf" }
+hyper = { version = "1", features = ["server", "client", "http2"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+bytes = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_urlencoded = "0.7"

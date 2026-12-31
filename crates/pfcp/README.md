@@ -1,0 +1,5 @@
+# PFCP single-message codec (laboratory)
+
+Independent framing of PFCP v1 node header (types 1–15) and session header (types 50–57, SEID and optional message priority). 24-bit transaction sequence, exact length after first four octets, 65535-byte laboratory limit. Follow-On multi-message datagrams are unsupported. Opaque payload framing does **not** implement or validate any session establishment or PFCP state procedure. Minimal Heartbeat Request/Response support uses mandatory Recovery Time Stamp IE type 96, four-byte NTP seconds value supplied by caller; optional Source IP Address and all other IEs are outside this strict profile. Response preserves the request sequence and uses the responder's timestamp. No NTP clock/era conversion, socket, peer association, retransmission, timeout, restart detection, replay checks, PDR/FAR/QER/URR or control-plane session operation.
+
+References: [3GPP TS 29.244 v18.10.0](https://www.etsi.org/deliver/etsi_ts/129200_129299/129244/18.10.00_60/ts_129244v181000p.pdf), §§7.2.2, 7.3, 7.4.2, 8.2.65; [TS 29.244 v14.8.0](https://www.etsi.org/deliver/etsi_ts/129200_129299/129244/14.08.00_60/ts_129244v140800p.pdf), Fig. 8.2.65-1.

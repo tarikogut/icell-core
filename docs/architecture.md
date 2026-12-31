@@ -1,17 +1,19 @@
 # Architecture and acceptance gates
 
-Rust libraries implement protocol boundaries and pure state machines; separate NF processes consume them. Use owned or bounded state with typed parse errors. Keep subscriber data, charging, and network/user traffic separate. Shared types should not import NF-specific logic. Public service interfaces get explicit schemas and versioning; internal test fixtures are synthetic.
+Original Rust libraries implement bounded protocol interfaces and state machines. Service processes consume them; no dependency imports an NF-specific implementation from another mobile core. Keep subscriber keys, signalling and traffic separate. Labs use synthetic identities and credentials; production deployment is explicitly out of scope.
 
-| Phase | Proposed work (not implemented unless marked) | Acceptance gate |
+| Layer | Implemented prototype | Independent acceptance still required |
 | --- | --- | --- |
-| 0 | Plain 5GS NAS header library + CLI (implemented) | Offline unit tests and synthetic CLI examples |
-| 1 | TS 24.501 message schemas (Registration Request framing, PLMN, SUCI/GUTI codecs implemented; SIDF/ECIES pending); NGAP generated from specification ASN.1; transport abstraction; bounded NF state | Malformed input tests, spec-derived vectors, independent codec interoperability |
-| 2 | AMF initial registration workflow, in-memory UDM/AUSF Milenage/5G-AKA integration (implemented until Security Mode); UDR/NRF/SBI, security model, NAS security and subscriber lifecycle | Test credentials only; independent simulated UE registration, authenticated negative cases |
-| 3 | SMF, UPF, PFCP/GTP-U, PCF, QoS and metrics | Independent 5G SA data session, negative scenarios, traffic isolation |
-| 4 | LTE plain EMM and MME attach state workflow (implemented on synthetic fixtures); HSS, S/P-GW, PCRF, S1AP, Diameter and GTP-C | Independent LTE attach and data; dedicated bearer and mobility tests |
-| 5 | EPS/5GS interworking, IMS integration boundaries, roaming and charging | Independent handover, policy, charging and voice tests with explicit unsupported-feature declarations |
-| 6 | Experimental 6G study modules in separate boundary | Research prototype only until applicable frozen specifications and conformance criteria exist |
+| N1 / NAS | 5G authenticated protected registration, 5GSM IPv4 establishment and encrypted transport, EPS framing, EPS AKA and AES security | Actual UE over N2/S1, timers, retransmission, mobility, identity recovery, capability permutations |
+| N2/S1 | Linux SCTP; scoped NG Setup verified with independent UERANSIM; Initial UE and UL/DL NAS APER golden vectors; S1AP setup envelope golden vectors | Full UE-associated NGAP, Initial Context Setup, PDU Session Resource Setup, paging and S1AP |
+| UDM/AUSF/UDR | Lab subscriber + AKA lifecycle | Durable database, SUCI protection, resynchronization, full TS 29-series SBI and authorization |
+| AMF/MME | In-process 5G registration; synthetic EPS AKA/SMC then trusted-event LTE bearer/radio completion | Actual attach, UE context lifecycle, service request, mobility and EPS/5GS interworking |
+| NRF | Loopback HTTP/2 NF discovery and lifecycle | Complete schemas, interoperable client NFs, TLS/auth |
+| SMF/UPF | Authenticated synthetic N1 session, IPv4/TEID/QFI allocation, GTP-U packet validation, PFCP header/heartbeat | N11/N4 session establishment, N3 UDP, isolated TUN, real UE packet exchange, policy, charging, QoS and release |
+| EPC | EPS attach and security primitives; S6a message framing | HSS/S6a service, S11/S5/S8 GTPv2-C, S-GW/P-GW, PCRF, dedicated bearers |
+| IMS | SIP and Diameter/Cx foundations | P-CSCF discovery, P/I/S-CSCF, IMS-AKA, HSS/UDM adapters, Rx/N5 policy, SIP/SDP/RTP and independent VoLTE/VoNR |
+| 6G | Roadmap only | Formal applicable specs, isolated experiments and documented conformance |
 
-Architecture/specification map: TS 23.501/23.502 (5GS); TS 24.501 (NAS); TS 38.413 (NGAP); TS 29.244 (PFCP); TS 29.281 (GTP-U); TS 23.401 (EPS); TS 36.413 (S1AP); TS 29.272 (S6a); TS 29.274 (GTPv2-C); TS 33.501 (5GS security). Pin revisions, document interpretation, and add conformance fixtures per implementation phase.
+Specification map: TS 23.501/23.502 (5GS); TS 24.501 (NAS); TS 38.413 (NGAP); TS 29.244 (PFCP); TS 29.281 (GTP-U); TS 23.401 (EPS); TS 24.301 (EPS NAS); TS 36.413 (S1AP); TS 29.272 (S6a); TS 29.274 (GTPv2-C); TS 33.501 and 33.401 (security); RFC 3261 (SIP), RFC 6733 (Diameter). See individual crate READMEs for versioned references and test fixture provenance.
 
-Production acceptance is distinct: independent implementations, protocol conformance, security testing, failover, resource measurement, data protection, operational controls and applicable licensing. Nothing in this repository claims production readiness.
+Production acceptance additionally needs independent conformance, fuzzing, security review, performance and capacity, operational controls, resilience, privacy and applicable licensing. No carrier-grade or 6G compliance claim.

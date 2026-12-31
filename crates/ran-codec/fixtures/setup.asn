@@ -1,0 +1,128 @@
+Setup DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+Criticality ::= ENUMERATED { reject, ignore, notify }
+Message ::= SEQUENCE {
+    procedure INTEGER (0..255),
+    criticality Criticality,
+    value OCTET STRING
+}
+Pdu ::= CHOICE {
+    initiating Message,
+    successful Message,
+    unsuccessful Message,
+    ...
+}
+IE ::= SEQUENCE {
+    id INTEGER (0..65535),
+    criticality Criticality,
+    value OCTET STRING
+}
+Body ::= SEQUENCE {
+    ies SEQUENCE (SIZE(0..65535)) OF IE,
+    ...
+}
+PLMN ::= OCTET STRING (SIZE(3))
+Tac ::= OCTET STRING (SIZE(3))
+Slice ::= SEQUENCE {
+    sst OCTET STRING (SIZE(1)),
+    sd OCTET STRING (SIZE(3)) OPTIONAL,
+    extensions SEQUENCE (SIZE(1..65535)) OF IE OPTIONAL,
+    ...
+}
+SliceItem ::= SEQUENCE {
+    slice Slice,
+    extensions SEQUENCE (SIZE(1..65535)) OF IE OPTIONAL,
+    ...
+}
+Slices ::= SEQUENCE (SIZE(1..1024)) OF SliceItem
+BroadcastItem ::= SEQUENCE {
+    plmn PLMN,
+    slices Slices,
+    extensions SEQUENCE (SIZE(1..65535)) OF IE OPTIONAL,
+    ...
+}
+SupportedTAItem ::= SEQUENCE {
+    tac Tac,
+    broadcasts SEQUENCE (SIZE(1..12)) OF BroadcastItem,
+    extensions SEQUENCE (SIZE(1..65535)) OF IE OPTIONAL,
+    ...
+}
+SupportedTAs ::= SEQUENCE (SIZE(1..256)) OF SupportedTAItem
+GnbId ::= CHOICE { id BIT STRING (SIZE(22..32)), extensions IE }
+GlobalGnb ::= SEQUENCE {
+    plmn PLMN,
+    gnbId GnbId,
+    extensions SEQUENCE (SIZE(1..65535)) OF IE OPTIONAL,
+    ...
+}
+-- Non-gNB alternatives intentionally opaque placeholders; never used to produce fixtures.
+GlobalRan ::= CHOICE { gnb GlobalGnb, ngEnb NULL, n3iwf NULL, extensions IE }
+Paging ::= ENUMERATED { v32,v64,v128,v256,... }
+Name ::= PrintableString (SIZE(1..150,...))
+Capacity ::= INTEGER(0..255)
+Guami ::= SEQUENCE {
+    plmn PLMN,
+    region BIT STRING (SIZE(8)),
+    set BIT STRING (SIZE(10)),
+    pointer BIT STRING (SIZE(6)),
+    extensions SEQUENCE (SIZE(1..65535)) OF IE OPTIONAL,
+    ...
+}
+GuamiItem ::= SEQUENCE {
+    guami Guami,
+    backup Name OPTIONAL,
+    extensions SEQUENCE (SIZE(1..65535)) OF IE OPTIONAL,
+    ...
+}
+Guamis ::= SEQUENCE (SIZE(1..256)) OF GuamiItem
+PlmnSupport ::= SEQUENCE (SIZE(1..12)) OF BroadcastItem
+EnbId ::= CHOICE { macro BIT STRING (SIZE(20)), home BIT STRING (SIZE(28)), ..., shortMacro BIT STRING (SIZE(18)), longMacro BIT STRING (SIZE(21)) }
+GlobalEnb ::= SEQUENCE {
+    plmn PLMN,
+    enb EnbId,
+    extensions SEQUENCE (SIZE(1..65535)) OF IE OPTIONAL,
+    ...
+}
+LteTa ::= SEQUENCE {
+    tac OCTET STRING (SIZE(2)),
+    broadcasts SEQUENCE (SIZE(1..6)) OF PLMN,
+    extensions SEQUENCE (SIZE(1..65535)) OF IE OPTIONAL,
+    ...
+}
+LteTas ::= SEQUENCE (SIZE(1..256)) OF LteTa
+GummeiItem ::= SEQUENCE {
+    plmns SEQUENCE (SIZE(1..32)) OF PLMN,
+    groups SEQUENCE (SIZE(1..65535)) OF OCTET STRING (SIZE(2)),
+    codes SEQUENCE (SIZE(1..256)) OF OCTET STRING (SIZE(1)),
+    extensions SEQUENCE (SIZE(1..65535)) OF IE OPTIONAL,
+    ...
+}
+Gummeis ::= SEQUENCE (SIZE(1..8)) OF GummeiItem
+AmfUeId ::= INTEGER (0..1099511627775)
+RanUeId ::= INTEGER (0..4294967295)
+NasPdu ::= OCTET STRING
+NrCgi ::= SEQUENCE {
+    plmn PLMN,
+    cell BIT STRING (SIZE(36)),
+    extensions SEQUENCE (SIZE(1..65535)) OF IE OPTIONAL,
+    ...
+}
+Tai ::= SEQUENCE {
+    plmn PLMN,
+    tac Tac,
+    extensions SEQUENCE (SIZE(1..65535)) OF IE OPTIONAL,
+    ...
+}
+NrLocation ::= SEQUENCE {
+    cgi NrCgi,
+    tai Tai,
+    timestamp OCTET STRING (SIZE(4)) OPTIONAL,
+    extensions SEQUENCE (SIZE(1..65535)) OF IE OPTIONAL,
+    ...
+}
+-- Only NR alternative used for independent fixtures; other alternatives are placeholders.
+UserLocation ::= CHOICE { eutra NULL, nr NrLocation, n3iwf NULL, extensions IE }
+RrcCause ::= ENUMERATED {
+    emergency,highPriorityAccess,mtAccess,moSignalling,moData,moVoiceCall,moVideoCall,moSms,mpsPriorityAccess,mcsPriorityAccess,...,notAvailable
+}
+UeContextReq ::= ENUMERATED { requested,... }
+END

@@ -1,0 +1,9 @@
+[package]
+name = "icell-nas-transport"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+description = "5GS inner UL/DL NAS Transport N1 SM framing"
+[dependencies]
+icell-nas-header = { path = "../nas-header" }

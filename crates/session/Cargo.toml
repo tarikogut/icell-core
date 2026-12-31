@@ -1,0 +1,10 @@
+[package]
+name = "icell-session"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+description = "In-memory IPv4 PDU session admission and resource lifecycle"
+
+[dependencies]
+icell-identity = { path = "../identity" }

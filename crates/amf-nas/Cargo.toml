@@ -1,0 +1,20 @@
+[package]
+name = "icell-amf-nas"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+description = "Isolated initial 5G NAS registration integration with authentication and security"
+
+[dependencies]
+icell-identity = { path = "../identity" }
+icell-auth = { path = "../auth" }
+icell-amf-state = { path = "../amf-state" }
+icell-nas-header = { path = "../nas-header" }
+icell-nas-auth = { path = "../nas-auth" }
+icell-nas-security = { path = "../nas-security" }
+icell-nas-accept = { path = "../nas-accept" }
+zeroize = "1"
+
+[dev-dependencies]
+icell-aka = { path = "../aka" }

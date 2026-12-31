@@ -1,51 +1,42 @@
 # iCell Core Lab
 
-Independent, from-zero Rust research workspace for a future 4G EPC / 5G SA / 6G research core.
-This is not a fork of another mobile core; no implementation was imported. Licensed under [Apache-2.0](LICENSE). This is an early research implementation; no deployed network service is configured.
+Independent, from-zero Rust research workspace for a future 4G EPC / 5G SA / 6G research core. Licensed under [Apache-2.0](LICENSE). No implementation from another mobile core was imported. This is an early laboratory prototype, not a deployable mobile network or a 6G implementation.
 
-## Milestone 0 — verified scope
+## Verified feature scope
 
-One dependency-free 5GS plain NAS header codec. It handles the three-octet 5GMM and four-octet 5GSM headers, preserves an opaque payload, rejects short or unknown headers, and refuses security-protected 5GMM messages. It is not a complete NAS parser, authentication implementation, AMF, SMF, registered UE or end-to-end core. Message-type/body semantics are not validated. Strict spare-bit rejection is a local lab policy, not a conformance claim.
+| Area | Working in this repository | Boundary |
+| --- | --- | --- |
+| 5G NAS / AMF | Plain NAS framing, fresh Registration Request, SUCI null profile, GUTI, 5G-AKA, AES NAS security and protected Registration Accept/Complete, integrated synthetic exchange | In-process UE; no real UE registration |
+| UDM / AUSF | In-memory authorized subscription, Milenage and keys, OS random challenge, single-use response/expiry | No persistent UDR, resynchronization, encrypted SUCI or full SBI |
+| NGAP / SCTP | Real aligned-PER setup and bounded Initial UE/Uplink/Downlink NAS Transport codecs; real Linux SCTP; UERANSIM v3.4.0 independent NG Setup success | Restricted synthetic gNB profile; NAS transport codecs not yet connected to AMF network state |
+| NRF | Bounded NF registration/discovery/heartbeat, loopback HTTP/2 REST subset | No full 3GPP schemas, TLS, authorization or production deployment |
+| SMF / UPF | Protected N1 SM IPv4 establishment, authorization, tentative IPv4/TEID allocation, simulated trusted RAN confirmation; GTP-U IPv4/QFI packet handling, cleanup | No real N2/PFCP session binding, UDP/TUN or actual internet forwarding |
+| PFCP | Headers and heartbeat codecs | No session rules or PFCP daemon |
+| LTE / MME | EPS Attach Request and AKA/SMC codecs, synthetic EPS AKA/KASME and protected AES NAS Security Mode, attach workflow | No independent eNB/UE attach, LTE bearer or S/P-GW |
+| S1AP | Independent golden aligned-PER setup envelope | No typed S1 setup or actual eNB interoperability |
+| Diameter / IMS | Bounded Diameter framing and Cx/S6a dispatch, SIP parser and local REGISTER/INVITE/ACK state | No real Diameter HSS service, IMS-AKA, RTP/media or VoLTE/VoNR call |
+| 6G | Research roadmap only | No implementation or standards-compliance claim |
 
-Run locally with an installed Rust toolchain:
+The independent peer proof is specifically **NG Setup** (SCTP establishment, response, successful gNB setup). In-process 5G registration and IPv4 user-plane tests are a different verification layer. Do not confuse these with an independent UE connecting, creating a PDU session or making a call.
 
-    cargo test --workspace --offline
-    cargo run --offline -p icell-nas-header -- '7e0041'
-    cargo run --offline -p icell-nas-header -- '2e0109c1'
+## Run on a developer machine
 
-These are synthetic header-only vectors, not complete protocol messages. The CLI prints header metadata and remaining byte length only. No RF, real SIM credentials, live subscriber traffic, network listeners, or external APIs are used.
-
-## Milestone 1 — registration message framing and AMF workflow
-
-The Registration Request codec reads registration type, follow-on flag, NAS key-set indicator, bounded mobile-identity value and a documented subset of optional information element formats. Unknown or malformed optional formats are rejected rather than guessed; the actual identity and optional IE semantics are not yet validated. Its diagnostics redact identity values.
-
-    cargo run --offline -p icell-nas-header -- --registration '7e0041790004010203041001002e028020b171000155'
-
-This synthetic message contains an opaque identity and is for the codec test only. The transport-independent AMF state machine models fresh initial registration with separate trusted authentication and security-mode outcomes; it cannot complete via a plain incoming packet. It does not implement AKA, NAS MAC verification, NGAP, real UE registration or network services. Those adapters remain future work.
-
-## Milestone 2 — identity, 5G-AKA and LTE attach foundations
-
-- `icell-identity`: PLMN, IMSI-format SUCI framing, explicitly enabled lab null-scheme SUPI resolution, and 5G-GUTI. Encrypted SUCI remains opaque; no SIDF/ECIES.
-- `icell-aka`: Milenage, AUTN and 5G key derivation (XRES*, HXRES*, KAUSF, KSEAF), using RustCrypto. See [known-answer test sources](crates/aka/README.md).
-- `icell-auth`: in-memory UDM/ARPF and AUSF challenge lifecycle with OS randomness, SQN advancement, allowed serving network, single-use RES* confirmation and expiry. Only synthetic null-SUCI labs; no persistent store, AUTS resync or HTTP SBI.
-- `icell-amf-lab`: integrated initial registration request → identity → primary authentication with synthetic UE. Stops before NAS security and registration completion.
-- `icell-eps-nas` and `icell-mme-state`: [plain EPS Attach Request framing](crates/eps-nas/README.md) and [transport-independent LTE attach flow](crates/mme-state/README.md), using trusted synthetic events. No S1AP, live authentication, bearer or actual LTE attach.
-- `icell-lab-demo`: runnable offline demonstration.
-
-Run the entire workspace and demo:
+With Rust 1.95 or a compatible stable toolchain:
 
     cargo test --workspace --locked
     cargo run --locked -p icell-lab-demo
-    docker build -t icell-core-lab:milestone2 .
-    docker run --rm --network none icell-core-lab:milestone2
+    cargo run --locked -p icell-nas-header -- '7e0041'
 
-The demo uses only public synthetic test data and never opens a socket. It verifies a local 5G-AKA exchange and a synthetic LTE state machine. It is **not** a mobile core deployment, UERANSIM interop test, real attach, or real VoNR/VoLTE call. Security audit, protected NAS, NGAP/S1AP/SCTP, SBI, SMF/UPF, EPC bearers and IMS are not yet implemented.
+The full offline demo uses synthetic credentials, documentation IPs, no sockets, no RF and no external subscriber data. It exercises an authenticated and protected 5G registration, an authorized in-process PDU session (simulated RAN confirmation), GTP-U IPv4 packet exchange and release; it also exercises synthetic EPS AKA, KASME and protected NAS Security Mode, then LTE attach using simulated bearer/radio events. Negative paths include wrong DNN, replay and failed RAN rollback.
 
-## Planned architecture
+Docker (no published ports and no runtime network):
 
-See [architecture and acceptance gates](docs/architecture.md). The source of truth is public 3GPP specifications; implementation and tests must remain original and traceable. Track independent interoperability separately from own simulator tests. No claims of 6G compliance until applicable standards are frozen and verification exists.
+    docker build --target tests -t icell-core-lab:tests .
+    docker build -t icell-core-lab:lab .
+    docker run --rm --network none icell-core-lab:lab
 
-## Standards references
+Linux-only SCTP tests bind loopback; native macOS covers portable Rust tests. The independent UERANSIM NG Setup evidence, fixture and limitations are in [ran-codec](crates/ran-codec/README.md). Do not use the lab profile on public RF or operational networks.
 
-- [3GPP TS 24.007 v16.3.0](https://www.etsi.org/deliver/etsi_ts/124000_124099/124007/16.03.00_60/ts_124007v160300p.pdf), clause 11.2, extended discriminator and plain NAS headers.
-- [3GPP TS 24.501 v18.11.1](https://www.etsi.org/deliver/etsi_ts/124500_124599/124501/18.11.01_60/ts_124501v181101p.pdf), clauses 8 and 9 (5GMM/5GSM messages and header fields).
+## Next acceptance gates
+
+See [architecture and acceptance gates](docs/architecture.md). Each claim requires a repeatable test with original code and synthetic data. Complete independent 5G UE registration over N2, real N3/N4 session setup and isolated data connectivity come before real VoNR. LTE attach with a separate eNB/UE, EPC bearers, IMS registration, SIP routing, media and dedicated QoS remain distinct milestones. 6G study work stays separate until applicable technical standards are sufficiently defined and testable.

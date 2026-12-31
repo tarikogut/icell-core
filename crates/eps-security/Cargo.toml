@@ -1,0 +1,12 @@
+[package]
+name = "icell-eps-security"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "LTE EPS laboratory AKA key derivation and NAS protection"
+[dependencies]
+icell-nas-security = { path = "../nas-security" }
+hmac = "0.12.1"
+sha2 = "0.10.9"
+subtle = "2.6.1"
+zeroize = "1.8"

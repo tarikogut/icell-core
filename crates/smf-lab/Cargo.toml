@@ -1,0 +1,12 @@
+[package]
+name = "icell-smf-lab"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+icell-amf-nas = { path = "../amf-nas" }
+icell-nas-transport = { path = "../nas-transport" }
+icell-nas-session = { path = "../nas-session" }
+icell-session = { path = "../session" }

@@ -1,0 +1,8 @@
+[package]
+name = "diameter"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Bounded Diameter wire framing for lab-only Cx and S6a exploration"
+
+[dependencies]
