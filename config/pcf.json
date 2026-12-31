@@ -1,0 +1,13 @@
+{
+  "listen":"127.0.0.1:7785",
+  "profiles":[
+    {
+      "supi":"imsi-999701234567890","dnn":"internet","slice":{"sst":1,"sd":null},"home":{"mcc":"999","mnc":"70"},"visited":[],
+      "ambr_ul":10000000,"ambr_dl":10000000,"roaming_ambr_ul":1000000,"roaming_ambr_dl":1000000,"ims":false,"voice":false,"voice_roaming":false
+    },
+    {
+      "supi":"imsi-999701234567890","dnn":"ims","slice":{"sst":1,"sd":null},"home":{"mcc":"999","mnc":"70"},"visited":[],
+      "ambr_ul":1000000,"ambr_dl":1000000,"roaming_ambr_ul":100000,"roaming_ambr_dl":100000,"ims":true,"voice":true,"voice_roaming":false
+    }
+  ]
+}

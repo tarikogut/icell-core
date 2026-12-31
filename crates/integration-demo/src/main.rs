@@ -96,7 +96,10 @@ fn run(c: &icell_config::Config) -> Result<(), String> {
     let smc = step!(amf.authentication_response(&mut auth, &res));
     step!(ue.unprotect_security_mode_command(&smc, 0, &caps));
     let complete = step!(nas::encode(&Message::SecurityModeComplete(
-        SecurityModeComplete::default()
+        SecurityModeComplete {
+            imeisv: None,
+            nas_message_container: Some(&req)
+        }
     )));
     let sm_complete = step!(ue.protect_security_mode_complete(&complete));
     let accept = step!(RegistrationAccept::new(

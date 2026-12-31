@@ -6,23 +6,25 @@ Independent Rust telecom software for a deployable 4G EPC, 5G SA and future 6G o
 
 | Area | Working in this repository | Boundary |
 | --- | --- | --- |
-| 5G NAS / AMF | Plain NAS framing, fresh Registration Request, SUCI null profile, GUTI, 5G-AKA, AES NAS security and protected Registration Accept/Complete, integrated synthetic exchange | In-process UE; no real UE registration |
+| 5G NAS / AMF | Plain NAS framing, fresh Registration Request, SUCI null profile, GUTI, 5G-AKA, AES NAS security and protected Registration Accept/Complete, independent UERANSIM registered with protected NAS and N2 | Single-peer bounded integration endpoint; no production-scale AMF |
 | UDM / AUSF | In-memory authorized subscription, Milenage and keys, OS random challenge, single-use response/expiry | No persistent UDR, resynchronization, encrypted SUCI or full SBI |
-| NGAP / SCTP | Real aligned-PER setup and bounded Initial UE/Uplink/Downlink NAS Transport codecs; real Linux SCTP; UERANSIM v3.4.0 independent NG Setup success | Restricted synthetic gNB profile; NAS transport codecs not yet connected to AMF network state |
+| NGAP / SCTP | Real aligned-PER setup and bounded Initial UE/Uplink/Downlink NAS Transport codecs; real Linux SCTP; UERANSIM v3.4.0 independent NG Setup, registration, context and PDU setup | Single synthetic UE; no handovers or multiple associations |
 | NRF | Bounded NF registration/discovery/heartbeat, loopback HTTP/2 REST subset | No full 3GPP schemas, TLS, authorization or production deployment |
-| SMF / UPF | Protected N1 SM IPv4 establishment, authorization, tentative IPv4/TEID allocation, simulated trusted RAN confirmation; GTP-U IPv4/QFI packet handling, cleanup | No real N2/PFCP session binding, UDP/TUN or actual internet forwarding |
+| SMF / UPF | Protected N1 SM IPv4 establishment, authorization, tentative IPv4/TEID allocation, correlated independent RAN response; real UDP GTP-U and UE TUN, local gateway ICMP | Actual local N4/PFCP Establish/Modify/Delete gates N3; same bounded process, no production UPF or Internet forwarding |
 | PFCP | Headers, heartbeat, scoped session PDR/FAR codec and transactional UDP establishment/modification/deletion | No complete association/usage reporting or production UPF forwarding |
 | OCS / charging | Rust prepaid rating, reservation, update, termination, replay protection; PostgreSQL transactional ledger and journal; integrated prepaid SMF/UPF integration gate | Single rating group, integration credits, no production billing or actual PFCP accounting |
 | Gy/Ro / CHF / Nchf | RFC 8506 CCR/CCA with real Tokio TCP loopback and TS 32.291 Nchf Create/Update/Release with Hyper HTTP/2 loopback; standard-shaped codecs | Restricted profile; actual PostgreSQL-backed CHF and Diameter adapter shared-balance test; Nchf quota client tested over independent HTTP/2 loopback; no external NF interoperability claimed |
-| LTE / MME | EPS Attach Request and AKA/SMC codecs, synthetic EPS AKA/KASME and protected AES NAS Security Mode, attach workflow | No independent eNB/UE attach, LTE bearer or S/P-GW |
-| S1AP | Independent golden aligned-PER setup envelope | No typed S1 setup or actual eNB interoperability |
+| LTE / MME | EPS Attach Request/Accept/Complete and default E-RAB codecs, MME SCTP AKA/KASME and protected NAS security; S11 Create/Modify/Delete and S8 GTPv2-C UDP tests | Independent end-to-end UE attach and bearer integration remain distinct |
+| S1AP | Independent golden aligned-PER setup envelope | Typed S1 setup, UE NAS and Initial Context/E-RAB codecs; independent srsENB 23.11 S1 Setup verified; no independent UE attach claim |
 | HSS / S6a / Cx | PostgreSQL subscriber profiles, atomic SQN, EPS and IMS AKA vectors; AIR/AIA, ULR/ULA, UAR/UAA, MAR/MAA and SAR/SAA wire adapters; real Tokio TCP loopback CER/CEA and synthetic HSS requests | Restricted synthetic profile and trusted peer boundary; no authenticated production Diameter service or production subscriber credentials |
-| IMS/SIP | Bounded SIP parser and local REGISTER/INVITE/ACK state, IMS AKA vector backend | No complete IMS registration, RTP/media or VoLTE/VoNR call |
+| IMS/SIP | Real two independent UDP SIP UAs, HSS AKA, collocated P/I/S-CSCF, REGISTER/INVITE/ACK/BYE, MESSAGE and bidirectional RTP | No independent LTE/NR handset IMS call, media codec or dedicated bearer end-to-end proof |
+| PCF / PCRF | Npcf SMPolicyControl HTTP/2 with PCF-derived SMF allocation, Gx/Rx Diameter policy, explicit authorized 5QI/QCI voice grants | Full RAN bearer enforcement and external operator interoperability remain separate |
+| Messaging | SMPP 3.4 TCP bind/submit/deliver, independent MSRP/CPIM TCP and SIP text MESSAGE | No live carrier route, SMSF, SS7 or complete GSMA RCS |
 | MVNO hosting | PostgreSQL host/tenant registry, disjoint IMSI ranges, DNN/serving PLMN allowlists and tenant-scoped HSS/charging gate; actual two-tenant database test | Trusted in-process admin/tenant capabilities; not a complete hosted MVNO OSS/BSS, commercial provisioning UI, RF or per-tenant core deployment |
-| Roaming policy and interconnect | Configured tenant/partner/home/visited PLMN/service grants; actual DRA→HSS, N32-c/f mTLS/HTTP2 TLS forwarding, N16 and dual PFCP sessions with S8/N9 bidirectional UDP packet proof | No live roaming agreement, full N4/forwarding, PRINS/JOSE, production DRA/DEA, real operator or UE roaming |
+| Roaming policy and interconnect | Configured tenant/partner/home/visited PLMN/service grants; actual DRA→HSS, N32-c/f mTLS/HTTP2 TLS forwarding, N16 and dual PFCP sessions with S8/N9 bidirectional UDP packet proof | No live roaming agreement, full N4/forwarding, full PRINS negotiation and forwarding (bounded JWE request codec implemented), production DRA/DEA, real operator or UE roaming |
 | 6G | Research roadmap only | No implementation or standards-compliance claim |
 
-The independent peer proof is specifically **NG Setup** (SCTP establishment, response, successful gNB setup). In-process 5G registration and IPv4 user-plane tests are a different verification layer. Do not confuse these with an independent UE connecting, creating a PDU session or making a call.
+The independent UERANSIM proof now includes **5G registration, PDU session establishment, N4 PFCP lifecycle and real N3 GTP-U gateway ping** (1/1 received). Reproduce using [the AMF runner and verified log](crates/amf/README.md). N4 uses distinct preauthorized SMF/UPF UDP sockets and independent session state within the bounded process, not a distributed production deployment. Separate roaming and IMS tests do not imply VoNR or live roaming.
 
 ## Shared MCC/MNC and IP/port configuration
 
@@ -48,7 +50,7 @@ Docker (no published ports and no runtime network):
     docker build -t icell-core:integration-demo .
     docker run --rm --network none icell-core:integration-demo
 
-Linux-only SCTP tests bind loopback; native macOS covers portable Rust tests. The independent UERANSIM NG Setup evidence, fixture and limitations are in [ran-codec](crates/ran-codec/README.md). Do not use the integration profile on public RF or operational networks.
+Linux-only SCTP tests bind loopback; native macOS covers portable Rust tests. The independent UERANSIM registration and N3 evidence are in [amf](crates/amf/README.md). Do not use the integration profile on public RF or operational networks.
 
 ## Charging architecture
 
@@ -64,7 +66,11 @@ The independent iCell OCS and CHF are building blocks of our own BSS. The planne
 
 ## Integrated home-routed control and data paths
 
-Use `cargo run -p icell-roaming-data -- --config config/home-routed.json`. Two synthetic PLMN profiles are explicitly authorized under `config/home-routed-agreements.json`. Actual UDP GTPv2-C Create/Modify/Delete drives the S8 GTP-U binding and teardown. Actual N16 HTTP/2 Create/Modify/Release, two correlated PFCP UDP session establishments, and matching N9 tunnel endpoints are exercised together; bidirectional packet delivery is checked before release. This is real local wire traffic, not a live UE or operator. The TLS-only N32-f forwarding implementation uses successfully negotiated N32-c contexts, pinned peer certificates and static allowlisted SBI targets; no PRINS/JOSE or external carrier connection is claimed.
+Use `cargo run -p icell-roaming-data -- --config config/home-routed.json`. Two synthetic PLMN profiles are explicitly authorized under `config/home-routed-agreements.json`. Actual UDP GTPv2-C Create/Modify/Delete drives the S8 GTP-U binding and teardown. Actual N16 HTTP/2 Create/Modify/Release, two correlated PFCP UDP session establishments, and matching N9 tunnel endpoints are exercised together; bidirectional packet delivery is checked before release. This is real local wire traffic, not a live UE or operator. The TLS-only N32-f forwarding implementation uses successfully negotiated N32-c contexts, pinned peer certificates and static allowlisted SBI targets; a separate [bounded PRINS JWE codec](crates/prins/README.md) is implemented; full PRINS negotiation/relay and external carrier connection are not claimed.
+
+## Management API, CLI and configuration reload
+
+The separately maintained Rust iCell Management repository is [icell-management](https://github.com/tarikogut/icell-management). Its authenticated local REST API and `icellctl` CLI use ETag/If-Match, the core reload validator and atomic replacement. The core exposes read-only readiness generation and exact SHA-256 config hash; invalid or restart-only changes retain the last accepted config. Real management-to-core smoke with a private PostgreSQL cluster is documented in [core-runtime](crates/core-runtime/README.md).
 
 ## Product acceptance gates
 

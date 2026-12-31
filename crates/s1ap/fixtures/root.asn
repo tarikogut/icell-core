@@ -1,0 +1,23 @@
+S1Root DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+Criticality ::= ENUMERATED { reject, ignore, notify }
+Message ::= SEQUENCE { procedure INTEGER(0..255), criticality Criticality, value OCTET STRING }
+Pdu ::= CHOICE { initiating Message, successful Message, unsuccessful Message, ... }
+Ie ::= SEQUENCE { id INTEGER(0..65535), criticality Criticality, value OCTET STRING }
+Body ::= SEQUENCE { ies SEQUENCE (SIZE(0..65535)) OF Ie, ... }
+PLMN ::= OCTET STRING (SIZE(3))
+Ext ::= SEQUENCE (SIZE(1..65535)) OF Ie
+EnbId ::= CHOICE { macro BIT STRING(SIZE(20)), home BIT STRING(SIZE(28)), ... }
+GlobalEnb ::= SEQUENCE { plmn PLMN, enb EnbId, extensions Ext OPTIONAL, ... }
+LteTa ::= SEQUENCE { tac OCTET STRING(SIZE(2)), broadcasts SEQUENCE(SIZE(1..6)) OF PLMN, extensions Ext OPTIONAL, ... }
+LteTas ::= SEQUENCE(SIZE(1..256)) OF LteTa
+Paging ::= ENUMERATED { v32,v64,v128,v256,... }
+Capacity ::= INTEGER(0..255)
+GummeiItem ::= SEQUENCE { plmns SEQUENCE(SIZE(1..32)) OF PLMN, groups SEQUENCE(SIZE(1..65535)) OF OCTET STRING(SIZE(2)), codes SEQUENCE(SIZE(1..256)) OF OCTET STRING(SIZE(1)), extensions Ext OPTIONAL, ... }
+Gummeis ::= SEQUENCE(SIZE(1..8)) OF GummeiItem
+EnbUeId ::= INTEGER(0..16777215)
+MmeUeId ::= INTEGER(0..4294967295)
+Nas ::= OCTET STRING
+Tai ::= SEQUENCE { plmn PLMN, tac OCTET STRING(SIZE(2)), extensions Ext OPTIONAL, ... }
+Ecgi ::= SEQUENCE { plmn PLMN, cell BIT STRING(SIZE(28)), extensions Ext OPTIONAL, ... }
+RrcCause ::= ENUMERATED { emergency,highPriorityAccess,mtAccess,moSignalling,moData,...,delayTolerantAccess,moVoiceCall }
+END

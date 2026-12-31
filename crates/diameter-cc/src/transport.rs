@@ -207,6 +207,21 @@ pub async fn serve_continuous<B: icell_charging::CreditBackend>(
         }
     }
 }
+/// Serve an already accepted loopback connection using a fixed per-connection
+/// trusted context. The actual socket's local and peer addresses are checked.
+pub async fn serve_accepted<B: icell_charging::CreditBackend>(
+    socket: TcpStream,
+    engine: &mut B,
+    ctx: &TrustedContext<'_>,
+    server_host: &str,
+    server_realm: &str,
+) -> Result<usize, TransportError> {
+    if !is_loopback(socket.local_addr()?) {
+        return Err(TransportError::Peer);
+    }
+    let peer = socket.peer_addr()?;
+    serve_connection(socket, peer, engine, ctx, server_host, server_realm).await
+}
 async fn serve_connection<B: icell_charging::CreditBackend>(
     mut socket: TcpStream,
     peer: SocketAddr,

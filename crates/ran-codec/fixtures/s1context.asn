@@ -1,0 +1,23 @@
+S1Context DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+Criticality ::= ENUMERATED { reject,ignore,notify }
+Message ::= SEQUENCE { procedure INTEGER (0..255), criticality Criticality, value OCTET STRING }
+Pdu ::= CHOICE { initiating Message, successful Message, unsuccessful Message, ... }
+IE ::= SEQUENCE { id INTEGER(0..65535), criticality Criticality, value OCTET STRING }
+Extensions ::= SEQUENCE(SIZE(1..65535)) OF IE
+Body ::= SEQUENCE { ies SEQUENCE(SIZE(0..65535)) OF IE,... }
+MmeId ::= INTEGER(0..4294967295)
+EnbId ::= INTEGER(0..16777215)
+BitRate ::= INTEGER(0..10000000000)
+Ambr ::= SEQUENCE { down BitRate, up BitRate, extensions Extensions OPTIONAL,... }
+Algo ::= BIT STRING(SIZE(16,...))
+Capabilities ::= SEQUENCE { enc Algo, integrity Algo, extensions Extensions OPTIONAL,... }
+Key ::= BIT STRING(SIZE(256))
+Preempt ::= ENUMERATED { no,yes }
+Arp ::= SEQUENCE { priority INTEGER(0..15), capability Preempt, vulnerability Preempt, extensions Extensions OPTIONAL,... }
+Qos ::= SEQUENCE { qci INTEGER(0..255), arp Arp, gbr NULL OPTIONAL, extensions Extensions OPTIONAL,... }
+Address ::= BIT STRING(SIZE(1..160,...))
+ErabId ::= INTEGER(0..15,...)
+SetupItem ::= SEQUENCE { ebi ErabId, qos Qos, address Address, teid OCTET STRING(SIZE(4)), nas OCTET STRING OPTIONAL, extensions Extensions OPTIONAL,... }
+ResponseItem ::= SEQUENCE { ebi ErabId, address Address, teid OCTET STRING(SIZE(4)), extensions Extensions OPTIONAL,... }
+ErabList ::= SEQUENCE(SIZE(1..256)) OF IE
+END

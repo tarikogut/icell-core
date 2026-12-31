@@ -4,7 +4,7 @@ WORKDIR /source
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY config ./config
-RUN cargo build --locked --release -p icell-core-runtime -p icell-config -p icell-mvno-pg -p diameter-router -p ran-codec -p icell-roaming-data -p icell-roaming-n32 -p icell-roaming-policy --bins --jobs 1
+RUN cargo build --locked --release -p icell-core-runtime -p icell-config -p icell-mvno-pg -p diameter-router -p ran-codec -p icell-roaming-data -p icell-roaming-n32 -p icell-roaming-policy -p icell-amf -p icell-mme -p icell-smpp --bins --jobs 1
 FROM debian:bookworm-slim
 COPY --from=builder /source/target/release/icell-core /usr/local/bin/icell-core
 COPY --from=builder /source/target/release/icell-health /usr/local/bin/icell-health
@@ -15,6 +15,12 @@ COPY --from=builder /source/target/release/ngap_setup /usr/local/bin/ngap_setup
 COPY --from=builder /source/target/release/icell-roaming-data /usr/local/bin/icell-roaming-data
 COPY --from=builder /source/target/release/icell-roaming-n32 /usr/local/bin/icell-roaming-n32
 COPY --from=builder /source/target/release/icell-roaming-policy /usr/local/bin/icell-roaming-policy
+COPY --from=builder /source/target/release/icell-amf /usr/local/bin/icell-amf
+COPY --from=builder /source/target/release/icell-mme /usr/local/bin/icell-mme
+COPY --from=builder /source/target/release/icell-ims /usr/local/bin/icell-ims
+COPY --from=builder /source/target/release/icell-pcf /usr/local/bin/icell-pcf
+COPY --from=builder /source/target/release/icell-config-reload-check /usr/local/bin/icell-config-reload-check
+COPY --from=builder /source/target/release/smpp_service /usr/local/bin/smpp_service
 COPY config /etc/icell/config
 USER 65534:65534
 ENV ICELL_CONFIG=/etc/icell/config/integration.json

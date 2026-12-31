@@ -1,0 +1,12 @@
+Independent official srsRAN4G release_23_11, commit eea87b1, ARM64,
+Docker --network none, ZMQ only, no published ports or RF device.
+Observed actual SCTP S1 Setup (two test profiles):
+  iCell MME: SCTP S1AP listening at 127.0.0.1:36412
+  MME procedure: SetupComplete
+25 PRB profile did not deliver Initial UE Message within 30 seconds.
+6 PRB first run warned about PRACH offset (corrected in runner) and UE
+waited for PHY initialization. Container reported unavailable realtime
+thread priority. No evidence of independent UE AKA or LTE Attach Complete
+from these runs. Linux in-tree synthetic SCTP auth test passed separately.
+No external network, actual carrier SIM or RF hardware used.
+Third corrected 6 PRB / 1.92 Msps run again reached SetupComplete; PRACH warning gone. The official UE remained at Waiting PHY to initialize for 38 seconds; no Initial UE Message observed. Runner exit 3. All test containers stopped and removed.

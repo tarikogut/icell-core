@@ -7,15 +7,16 @@ use std::{
     collections::{BTreeMap, HashSet},
     io::{self, Read},
     net::{IpAddr, Ipv4Addr, SocketAddrV4},
-    path::Path,
+    path::{Path, PathBuf},
+    sync::{Arc, RwLock},
 };
-const MAX_CONFIG: usize = 64 * 1024;
+pub const MAX_CONFIG: usize = 64 * 1024;
 const EXAMPLE: &str = include_str!("../../../config/integration.json");
 fn bad(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message.into())
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub network: Network,
@@ -25,7 +26,7 @@ pub struct Config {
     pub planned: BTreeMap<String, SocketAddrV4>,
     pub diameter: Diameter,
 }
-#[derive(Clone, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Network {
     pub mcc: String,
@@ -38,14 +39,14 @@ pub struct Network {
     pub amf_pointer: u8,
     pub relative_capacity: u8,
 }
-#[derive(Clone, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ran {
     pub gnb_id: u32,
     pub gnb_id_bits: u8,
     pub user_plane_peer: Ipv4Addr,
 }
-#[derive(Clone, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Subscriber {
     pub msin: String,
@@ -53,7 +54,7 @@ pub struct Subscriber {
     pub ue_pool: Ipv4Addr,
     pub ue_prefix: u8,
 }
-#[derive(Clone, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Listen {
     pub amf_ngap: SocketAddrV4,
@@ -81,7 +82,7 @@ impl Listen {
         ]
     }
 }
-#[derive(Clone, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Diameter {
     pub realm: String,
@@ -97,7 +98,7 @@ pub struct Diameter {
     #[serde(default)]
     pub hss_s6a_relay: Option<Relay>,
 }
-#[derive(Clone, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Relay {
     pub relay_host: String,
@@ -139,32 +140,14 @@ impl Config {
         Ok(config)
     }
     pub fn read(path: impl AsRef<Path>) -> io::Result<Self> {
-        let mut data = Vec::new();
-        std::fs::File::open(path)?
-            .take((MAX_CONFIG + 1) as u64)
-            .read_to_end(&mut data)?;
-        Self::parse(&data)
+        Self::parse(&read_bytes(path)?)
     }
     pub fn example() -> io::Result<Self> {
         Self::parse(EXAMPLE.as_bytes())
     }
     /// Common entry point for every lab service. Explicit CLI overrides env.
     pub fn from_cli() -> io::Result<Self> {
-        let mut args = std::env::args_os().skip(1);
-        match args.next() {
-            Some(flag) if flag == "--config" => {
-                let path = args.next().ok_or_else(|| bad("--config requires a file"))?;
-                if args.next().is_some() {
-                    return Err(bad("unexpected command argument"));
-                }
-                Self::read(path)
-            }
-            Some(_) => Err(bad("usage: <service> [--config path.json]")),
-            None => match std::env::var_os("ICELL_CONFIG") {
-                Some(p) => Self::read(p),
-                None => Self::example(),
-            },
-        }
+        ConfigSource::from_cli()?.load().map(|s| s.config)
     }
     pub fn imsi(&self) -> String {
         format!(
@@ -265,7 +248,8 @@ impl Config {
             ]
             .iter()
             .any(|s| !dns(s))
-                || r.relay_host == r.original_host
+                || r.relay_host.eq_ignore_ascii_case(&r.original_host)
+                || r.relay_host.eq_ignore_ascii_case(&self.diameter.hss_host)
                 || r.original_realm == self.diameter.realm
                 || Plmn::new(&r.visited_mcc, &r.visited_mnc).is_err()
                 || !matches!(r.visited_mcc.as_str(), "001" | "999")
@@ -274,6 +258,149 @@ impl Config {
             return Err(bad("invalid explicit HSS S6a relay policy"));
         }
         Ok(())
+    }
+}
+/// Bounded read of file bytes, including the raw bytes used for hashing.
+pub fn read_bytes(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
+    let mut data = Vec::new();
+    std::fs::File::open(path)?
+        .take((MAX_CONFIG + 1) as u64)
+        .read_to_end(&mut data)?;
+    if data.len() > MAX_CONFIG {
+        return Err(bad("configuration too large"));
+    }
+    Ok(data)
+}
+#[derive(Clone)]
+pub enum ConfigSource {
+    File(PathBuf),
+    Embedded,
+}
+impl ConfigSource {
+    pub fn from_cli() -> io::Result<Self> {
+        let mut args = std::env::args_os().skip(1);
+        match args.next() {
+            Some(flag) if flag == "--config" => {
+                let path = args.next().ok_or_else(|| bad("--config requires a file"))?;
+                if args.next().is_some() {
+                    return Err(bad("unexpected command argument"));
+                }
+                Ok(Self::File(path.into()))
+            }
+            Some(_) => Err(bad("usage: <service> [--config path.json]")),
+            None => Ok(match std::env::var_os("ICELL_CONFIG") {
+                Some(path) => Self::File(path.into()),
+                None => Self::Embedded,
+            }),
+        }
+    }
+    pub fn load(&self) -> io::Result<ConfigSnapshot> {
+        match self {
+            Self::File(path) => ConfigSnapshot::parse(&read_bytes(path)?),
+            Self::Embedded => ConfigSnapshot::parse(EXAMPLE.as_bytes()),
+        }
+    }
+    pub fn path(&self) -> Option<&Path> {
+        match self {
+            Self::File(path) => Some(path.as_path()),
+            Self::Embedded => None,
+        }
+    }
+}
+pub fn config_hash(data: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(data)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+/// Only new-connection trusted Diameter peer identity and planned service
+/// metadata changes may be hot-reloaded. No runtime listener is ever rebound.
+/// Both arguments must be validated Configs (we revalidate for public callers).
+pub fn check_reload(current: &Config, candidate: &Config) -> io::Result<()> {
+    current.validate()?;
+    candidate.validate()?;
+    if current.network != candidate.network {
+        return Err(bad("immutable network configuration changed"));
+    }
+    if current.ran != candidate.ran {
+        return Err(bad("immutable RAN configuration changed"));
+    }
+    if current.subscriber != candidate.subscriber {
+        return Err(bad("immutable subscriber configuration changed"));
+    }
+    if current.listen != candidate.listen {
+        return Err(bad("immutable listener configuration changed"));
+    }
+    let a = &current.diameter;
+    let b = &candidate.diameter;
+    if a.realm != b.realm
+        || a.hss_host != b.hss_host
+        || a.ocs_host != b.ocs_host
+        || a.scscf_uri != b.scscf_uri
+        || a.ims_visited_network != b.ims_visited_network
+        || a.service_context != b.service_context
+        || a.rating_group != b.rating_group
+    {
+        return Err(bad("immutable Diameter service configuration changed"));
+    }
+    match (&a.hss_s6a_relay, &b.hss_s6a_relay) {
+        (None, None) => {}
+        (Some(old), Some(new))
+            if old.visited_mcc == new.visited_mcc && old.visited_mnc == new.visited_mnc => {}
+        _ => return Err(bad("immutable Diameter relay mode or visited PLMN changed")),
+    }
+    Ok(())
+}
+#[derive(Clone)]
+pub struct ConfigSnapshot {
+    pub config: Config,
+    pub config_hash: String,
+    pub generation: u64,
+}
+impl ConfigSnapshot {
+    pub fn parse(data: &[u8]) -> io::Result<Self> {
+        Ok(Self {
+            config: Config::parse(data)?,
+            config_hash: config_hash(data),
+            generation: 1,
+        })
+    }
+}
+/// Atomic in-process last-known-good snapshots. No caller-provided config can
+/// change the active snapshot unless parsing, validation and hot policy pass.
+#[derive(Clone)]
+pub struct ReloadStore {
+    inner: Arc<RwLock<Arc<ConfigSnapshot>>>,
+}
+impl ReloadStore {
+    pub fn new(initial: ConfigSnapshot) -> Self {
+        Self {
+            inner: Arc::new(RwLock::new(Arc::new(initial))),
+        }
+    }
+    pub fn snapshot(&self) -> io::Result<Arc<ConfigSnapshot>> {
+        self.inner
+            .read()
+            .map(|r| Arc::clone(&r))
+            .map_err(|_| io::Error::other("configuration snapshot unavailable"))
+    }
+    pub fn reload(&self, data: &[u8]) -> io::Result<bool> {
+        let mut next = ConfigSnapshot::parse(data)?;
+        let mut guard = self
+            .inner
+            .write()
+            .map_err(|_| io::Error::other("configuration snapshot unavailable"))?;
+        if guard.config_hash == next.config_hash {
+            return Ok(false);
+        }
+        check_reload(&guard.config, &next.config)?;
+        next.generation = guard
+            .generation
+            .checked_add(1)
+            .ok_or_else(|| io::Error::other("configuration generation exhausted"))?;
+        *guard = Arc::new(next);
+        Ok(true)
     }
 }
 /// Local only, no TLS downgrade for a connection explicitly requiring TLS.
@@ -340,5 +467,82 @@ mod tests {
         assert!(local_pg_config("host=127.0.0.1 hostaddr=192.0.2.9 dbname=lab").is_err());
         assert!(local_pg_config("host=127.0.0.1 sslmode=require dbname=lab").is_err());
         assert!(local_pg_config("dbname=lab").is_err());
+    }
+    #[test]
+    fn reload_atomic_generation_and_immutable_policy() {
+        let base = ConfigSnapshot::parse(EXAMPLE.as_bytes()).unwrap();
+        assert_eq!(base.generation, 1);
+        assert_eq!(
+            config_hash(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        let old_hash = base.config_hash.clone();
+        let store = ReloadStore::new(base);
+        let old = store.snapshot().unwrap();
+        assert!(!store.reload(EXAMPLE.as_bytes()).unwrap());
+        let mut v: serde_json::Value = serde_json::from_str(EXAMPLE).unwrap();
+        v["diameter"]["mme_host"] = serde_json::json!("next-mme.icell.invalid");
+        v["diameter"]["scscf_host"] = serde_json::json!("next-scscf.icell.invalid");
+        v["diameter"]["charging_peer_host"] = serde_json::json!("next-pgw.icell.invalid");
+        v["planned"]["new_metadata"] = serde_json::json!("127.0.0.1:54444");
+        let accepted = serde_json::to_vec(&v).unwrap();
+        assert!(store.reload(&accepted).unwrap());
+        let active = store.snapshot().unwrap();
+        assert_eq!(active.generation, 2);
+        assert_eq!(active.config_hash, config_hash(&accepted));
+        assert_ne!(active.config_hash, old_hash);
+        assert_eq!(old.config.diameter.mme_host, "mme.icell.invalid");
+        assert_eq!(active.config.diameter.mme_host, "next-mme.icell.invalid");
+        assert_eq!(old.generation, 1);
+        for (section, key, value) in [
+            ("network", "tac", serde_json::json!(23)),
+            ("network", "relative_capacity", serde_json::json!(200)),
+            ("listen", "hss_s6a", serde_json::json!("127.0.0.1:54321")),
+            ("subscriber", "dnn", serde_json::json!("other")),
+            ("diameter", "rating_group", serde_json::json!(999)),
+            (
+                "diameter",
+                "service_context",
+                serde_json::json!("other@lab.invalid"),
+            ),
+            (
+                "diameter",
+                "hss_host",
+                serde_json::json!("other.icell.invalid"),
+            ),
+            ("diameter", "realm", serde_json::json!("other.invalid")),
+        ] {
+            let mut bad = v.clone();
+            bad[section][key] = value;
+            assert!(store.reload(&serde_json::to_vec(&bad).unwrap()).is_err());
+            assert_eq!(store.snapshot().unwrap().generation, 2);
+            assert_eq!(store.snapshot().unwrap().config_hash, active.config_hash);
+        }
+        assert!(store.reload(b"{broken").is_err());
+        assert_eq!(store.snapshot().unwrap().generation, 2);
+        let mut db = v.clone();
+        db["database"] = serde_json::json!("postgres://user@db");
+        assert!(store.reload(&serde_json::to_vec(&db).unwrap()).is_err());
+        assert!(!store.reload(&accepted).unwrap());
+        let mut pretty = serde_json::to_vec_pretty(&v).unwrap();
+        pretty.push(b'\n');
+        assert!(store.reload(&pretty).unwrap());
+        assert_eq!(store.snapshot().unwrap().generation, 3);
+    }
+    #[test]
+    fn relay_mode_and_visited_plmn_immutable_but_peer_identity_can_change() {
+        let mut val: serde_json::Value = serde_json::from_str(EXAMPLE).unwrap();
+        val["diameter"]["hss_s6a_relay"] = serde_json::json!({"relay_host":"relay.icell.invalid","relay_realm":"icell.invalid","original_host":"mme.partner.invalid","original_realm":"partner.invalid","visited_mcc":"001","visited_mnc":"01"});
+        let old = Config::parse(&serde_json::to_vec(&val).unwrap()).unwrap();
+        let base = Config::example().unwrap();
+        assert!(check_reload(&base, &old).is_err());
+        val["diameter"]["hss_s6a_relay"]["relay_host"] = serde_json::json!("relay2.icell.invalid");
+        let changed = Config::parse(&serde_json::to_vec(&val).unwrap()).unwrap();
+        assert!(check_reload(&old, &changed).is_ok());
+        val["diameter"]["hss_s6a_relay"]["visited_mnc"] = serde_json::json!("02");
+        let changed = Config::parse(&serde_json::to_vec(&val).unwrap()).unwrap();
+        assert!(check_reload(&old, &changed).is_err());
+        val["diameter"]["hss_s6a_relay"]["relay_host"] = serde_json::json!("HSS.ICELL.INVALID");
+        assert!(Config::parse(&serde_json::to_vec(&val).unwrap()).is_err());
     }
 }

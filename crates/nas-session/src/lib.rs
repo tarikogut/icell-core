@@ -356,6 +356,57 @@ fn decode_optional_cause(c: &mut Cursor<'_>) -> Result<Option<u8>, Error> {
     Ok(Some(value))
 }
 
+/// 5GSM capability (TS 24.501 v15.3.0 §9.11.4.1): these are UE
+/// advertisements, not requests to activate reflective QoS or IPv6.
+/// Validate the supported root bits and all spare octets. The minimal lab
+/// profile does not negotiate either optional feature.
+fn validate_5gsm_capability(data: &[u8]) -> Result<(), Error> {
+    if !(1..=13).contains(&data.len()) {
+        return Err(Error::IncorrectLength);
+    }
+    if data[0] & !0x03 != 0 || data[1..].iter().any(|b| *b != 0) {
+        return Err(Error::InvalidProfile);
+    }
+    Ok(())
+}
+
+/// Extended protocol configuration options (TS 24.501 §9.11.4.6;
+/// TS 24.008 §10.5.6.3/.3A). Accept only the supported IPv4 request subset:
+/// NAS-based address allocation (000A), IPv4 DNS address request (000D).
+/// Both are zero-length on request. No DNS service is synthesized; the
+/// session's assigned IPv4 is returned in the normal PDU address IE.
+fn validate_request_epco(data: &[u8]) -> Result<(), Error> {
+    let mut c = Cursor(data);
+    // Extension bit set, spare bits zero, PPP protocol identifier zero.
+    if c.byte()? != 0x80 {
+        return Err(Error::InvalidProfile);
+    }
+    let mut nas_address = false;
+    let mut dns_v4 = false;
+    while !c.0.is_empty() {
+        let raw = c.take(2)?;
+        let id = u16::from_be_bytes([raw[0], raw[1]]);
+        let n = c.byte()? as usize;
+        let _value = c.take(n)?;
+        if n != 0 {
+            return Err(Error::IncorrectLength);
+        }
+        let seen = match id {
+            0x000a => &mut nas_address,
+            0x000d => &mut dns_v4,
+            _ => return Err(Error::UnsupportedIe(0x7b)),
+        };
+        if *seen {
+            return Err(Error::DuplicateIe(0x7b));
+        }
+        *seen = true;
+    }
+    if !nas_address && !dns_v4 {
+        return Err(Error::InvalidProfile);
+    }
+    Ok(())
+}
+
 impl SessionMessage {
     pub fn decode(packet: &[u8]) -> Result<Self, Error> {
         if packet.len() > MAX_PACKET_LEN {
@@ -379,12 +430,22 @@ impl SessionMessage {
                 // Explicit IPv4, SSC1 required by this profile; IE order immaterial.
                 let mut ipv4 = false;
                 let mut ssc = false;
+                let mut capability = false;
+                let mut epco = false;
                 while !c.0.is_empty() {
                     let ie = c.byte()?;
                     match ie {
                         0x91 if !ipv4 => ipv4 = true,
                         0xa1 if !ssc => ssc = true,
-                        0x91 | 0xa1 => return Err(Error::DuplicateIe(ie)),
+                        0x28 if !capability => {
+                            validate_5gsm_capability(c.lv()?)?;
+                            capability = true;
+                        }
+                        0x7b if !epco => {
+                            validate_request_epco(c.lve()?)?;
+                            epco = true;
+                        }
+                        0x91 | 0xa1 | 0x28 | 0x7b => return Err(Error::DuplicateIe(ie)),
                         _ => return Err(Error::UnsupportedIe(ie)),
                     }
                 }
@@ -498,6 +559,78 @@ mod tests {
         };
         assert_eq!(msg.encode().unwrap(), REQUEST);
         assert_eq!(SessionMessage::decode(REQUEST).unwrap(), msg);
+    }
+    #[test]
+    fn independent_ueransim_establishment_request_optional_ies() {
+        // Actual synthetic UERANSIM wire trace: capability and ePCO NAS IPv4
+        // address allocation + IPv4 DNS request. Decode into minimal supported
+        // semantic profile, encoder intentionally emits canonical minimal IEs.
+        const CAPTURE: &[u8] = &[
+            0x2e, 0x01, 0x01, 0xc1, 0xff, 0xff, 0x91, 0xa1, 0x28, 0x01, 0x00, 0x7b, 0x00, 0x07,
+            0x80, 0x00, 0x0a, 0x00, 0x00, 0x0d, 0x00,
+        ];
+        let decoded = SessionMessage::decode(CAPTURE).unwrap();
+        assert_eq!(
+            decoded,
+            SessionMessage {
+                session_id: 1,
+                transaction_id: 1,
+                body: Body::EstablishmentRequest {
+                    integrity_uplink: IntegrityRate::Full,
+                    integrity_downlink: IntegrityRate::Full
+                }
+            }
+        );
+        for n in 0..CAPTURE.len() {
+            // Optional IEs can be entirely absent at these boundaries only.
+            if n != 8 && n != 11 {
+                assert!(
+                    SessionMessage::decode(&CAPTURE[..n]).is_err(),
+                    "unexpected prefix {n}"
+                );
+            }
+        }
+        for (index, value) in [
+            (9, 0),
+            (10, 0x80),
+            (13, 6),
+            (14, 0),
+            (16, 0xff),
+            (17, 2),
+            (19, 0xff),
+            (20, 1),
+        ] {
+            let mut invalid = CAPTURE.to_vec();
+            invalid[index] = value;
+            assert!(
+                SessionMessage::decode(&invalid).is_err(),
+                "invalid byte {index}"
+            );
+        }
+        let mut duplicate = CAPTURE.to_vec();
+        duplicate.extend(&CAPTURE[8..11]);
+        assert_eq!(
+            SessionMessage::decode(&duplicate),
+            Err(Error::DuplicateIe(0x28))
+        );
+        duplicate = CAPTURE.to_vec();
+        duplicate.extend(&CAPTURE[11..]);
+        assert_eq!(
+            SessionMessage::decode(&duplicate),
+            Err(Error::DuplicateIe(0x7b))
+        );
+        let mut duplicate_container = CAPTURE.to_vec();
+        duplicate_container[19] = 0x0a;
+        assert_eq!(
+            SessionMessage::decode(&duplicate_container),
+            Err(Error::DuplicateIe(0x7b))
+        );
+        let mut unknown = CAPTURE.to_vec();
+        unknown.push(0x29);
+        assert_eq!(
+            SessionMessage::decode(&unknown),
+            Err(Error::UnsupportedIe(0x29))
+        );
     }
     #[test]
     fn accept_exact_wire() {
@@ -634,10 +767,7 @@ mod tests {
         assert_eq!(SessionMessage::decode(&wire), Err(Error::DuplicateIe(0x91)));
         let mut wire = REQUEST.to_vec();
         wire.push(0x7b);
-        assert_eq!(
-            SessionMessage::decode(&wire),
-            Err(Error::UnsupportedIe(0x7b))
-        );
+        assert_eq!(SessionMessage::decode(&wire), Err(Error::Truncated));
         let mut wire = ACCEPT.to_vec();
         wire.extend([0x29, 5, 1, 192, 0, 2, 10]);
         assert_eq!(SessionMessage::decode(&wire), Err(Error::DuplicateIe(0x29)));

@@ -1,0 +1,9 @@
+[package]
+name = "icell-rtp"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+description = "Bounded RTP media transport and peer-bound session validation"
+[dependencies]
+tokio = { version = "1", features = ["net","time","macros","rt"] }

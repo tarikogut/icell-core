@@ -9,7 +9,7 @@ use icell_identity::{MobileIdentity, Supi};
 use icell_nas_accept::RegistrationAccept;
 use icell_nas_auth::{self as nas, AuthenticationRequest, Message, NgKsi, SecurityModeCommand};
 use icell_nas_header::registration::RegistrationRequest;
-use icell_nas_security::{derive_kamf, derive_nas_keys, Access, NasSecurity, Role};
+use icell_nas_security::{derive_kamf, derive_kgnb, derive_nas_keys, Access, NasSecurity, Role};
 use zeroize::Zeroizing;
 
 const ABBA: [u8; 2] = [0, 0];
@@ -40,6 +40,61 @@ pub struct Controller {
     security: Option<NasSecurity>,
     capabilities: Vec<u8>,
     authenticated_supi: Option<Supi>,
+    initial_registration: Option<Zeroizing<Vec<u8>>>,
+    pending_kamf: Option<Zeroizing<[u8; 32]>>,
+    access_key: Option<Zeroizing<[u8; 32]>>,
+}
+
+/// Ensure the integrity-protected replay agrees with every field already sent
+/// in the initial message. TS 24.501 4.4.6 permits extra non-cleartext IEs in
+/// the complete message. This lab only interprets identity/security capability;
+/// unknown IE framing and duplicate tags are rejected by the bounded parser.
+fn check_initial_replay(initial: &[u8], replay: &[u8]) -> Result<(), Error> {
+    if replay.len() > nas::MAX_MESSAGE_LEN {
+        return Err(Error::UnsupportedRegistration);
+    }
+    let original = RegistrationRequest::decode(initial).map_err(Error::Request)?;
+    let complete = RegistrationRequest::decode(replay).map_err(Error::Request)?;
+    if original.registration_type != complete.registration_type
+        || original.key_set != complete.key_set
+        || original.mobile_identity() != complete.mobile_identity()
+    {
+        return Err(Error::UnsupportedRegistration);
+    }
+    let mut seen = [false; 256];
+    let mut protected = Vec::new();
+    for ie in complete.optional_ies() {
+        let ie = ie.map_err(Error::Request)?;
+        if seen[ie.iei as usize] || ie.iei == 0x71 {
+            return Err(Error::UnsupportedRegistration);
+        }
+        seen[ie.iei as usize] = true;
+        protected.push(ie);
+    }
+    for ie in original.optional_ies() {
+        let ie = ie.map_err(Error::Request)?;
+        let Some(other) = protected.iter().find(|v| v.iei == ie.iei) else {
+            return Err(Error::UnsupportedRegistration);
+        };
+        if *other != ie {
+            return Err(Error::UnsupportedRegistration);
+        }
+    }
+    // Cleartext security capability/identity/context-related IEs cannot be
+    // silently introduced by the replay either. Fresh lab supports no nested
+    // EPS/NAS context, GUTI recovery, or prior UE status as a new cleartext IE.
+    for v in protected
+        .iter()
+        .filter(|v| matches!(v.iei, 0x2e | 0x77 | 0x2b | 0x70))
+    {
+        if !original
+            .optional_ies()
+            .any(|ie| ie.is_ok_and(|ie| ie.iei == v.iei))
+        {
+            return Err(Error::UnsupportedRegistration);
+        }
+    }
+    Ok(())
 }
 
 impl Controller {
@@ -53,10 +108,18 @@ impl Controller {
         packet: &[u8],
         serving_network: &str,
     ) -> Result<Vec<u8>, Error> {
+        if packet.len() > nas::MAX_MESSAGE_LEN {
+            return Err(Error::UnsupportedRegistration);
+        }
         let req = RegistrationRequest::decode(packet).map_err(Error::Request)?;
         let mut capability = None;
+        let mut seen = [false; 256];
         for ie in req.optional_ies() {
             let ie = ie.map_err(Error::Request)?;
+            if seen[ie.iei as usize] || ie.iei == 0x71 {
+                return Err(Error::UnsupportedRegistration);
+            }
+            seen[ie.iei as usize] = true;
             if ie.iei == 0x2e {
                 if capability.is_some() {
                     return Err(Error::UnsupportedRegistration);
@@ -88,6 +151,7 @@ impl Controller {
         };
         self.pending = Some((attempt, challenge.id));
         self.capabilities = caps.to_vec();
+        self.initial_registration = Some(Zeroizing::new(packet.to_vec()));
         nas::encode(&Message::AuthenticationRequest(AuthenticationRequest {
             ngksi: KSI,
             abba: &ABBA,
@@ -108,6 +172,7 @@ impl Controller {
             if let Message::AuthenticationFailure(_) = msg {
                 auth.cancel(challenge);
                 self.pending = None;
+                self.initial_registration = None;
                 let _ = self
                     .workflow
                     .authentication_verified(attempt, VerifiedOutcome::Failure);
@@ -118,6 +183,7 @@ impl Controller {
         let authenticated = match auth.finish(challenge, &response.res_star) {
             Ok(a) => a,
             Err(e) => {
+                self.initial_registration = None;
                 let _ = self
                     .workflow
                     .authentication_verified(attempt, VerifiedOutcome::Failure);
@@ -137,7 +203,9 @@ impl Controller {
                 ngksi: KSI,
                 ue_security_capabilities: &self.capabilities,
                 imeisv_requested: None,
-                additional_security_info: None,
+                // TS 24.501 5.4.2.2: RINMR requests the complete original
+                // request in SMC Complete when initial NAS was unprotected.
+                additional_security_info: Some(0x02),
             }))
             .map_err(Error::NasCodec)?;
             let protected = security
@@ -150,6 +218,7 @@ impl Controller {
             else {
                 return Err(Error::UnexpectedMessage);
             };
+            self.pending_kamf = Some(kamf);
             self.security = Some(security);
             self.authenticated_supi = Some(authenticated.supi().clone());
             Ok(protected)
@@ -158,6 +227,9 @@ impl Controller {
             let _ = self.workflow.abort(attempt);
             self.security = None;
             self.authenticated_supi = None;
+            self.initial_registration = None;
+            self.pending_kamf = None;
+            self.access_key = None;
         }
         result
     }
@@ -171,21 +243,49 @@ impl Controller {
             return Err(Error::UnexpectedMessage);
         };
         let security = self.security.as_mut().ok_or(Error::UnexpectedMessage)?;
-        let plaintext = Zeroizing::new(
-            security
-                .unprotect_security_mode_complete(packet)
-                .map_err(Error::Security)?,
-        );
+        let before = security.rx_count();
+        let plaintext = match security.unprotect_security_mode_complete(packet) {
+            Ok(plain) => Zeroizing::new(plain),
+            Err(error) => {
+                // A MAC-valid malformed message consumes COUNT. Abort the
+                // context rather than leaving a half-activated state; a forged
+                // message with unchanged COUNT can be discarded and retried.
+                if security.rx_count() != before {
+                    let _ = self.workflow.abort(attempt);
+                    self.security = None;
+                    self.authenticated_supi = None;
+                    self.initial_registration = None;
+                    self.pending_kamf = None;
+                    self.access_key = None;
+                }
+                return Err(Error::Security(error));
+            }
+        };
         let result = (|| {
             let Message::SecurityModeComplete(complete) =
                 nas::decode(&plaintext).map_err(Error::NasCodec)?
             else {
                 return Err(Error::UnexpectedMessage);
             };
-            // This profile did not request IMEISV nor original NAS retransmission.
-            if complete.imeisv.is_some() || complete.nas_message_container.is_some() {
+            // IMEISV identity was not requested. Require the original Registration
+            // Request in the authenticated encrypted NAS container (RINMR).
+            if complete.imeisv.is_some() {
                 return Err(Error::UnsupportedRegistration);
             }
+            let original = self
+                .initial_registration
+                .as_ref()
+                .ok_or(Error::UnexpectedMessage)?;
+            let replay = complete
+                .nas_message_container
+                .ok_or(Error::UnsupportedRegistration)?;
+            check_initial_replay(original, replay)?;
+            let kamf = self.pending_kamf.take().ok_or(Error::UnexpectedMessage)?;
+            let ul_count = security
+                .rx_count()
+                .checked_sub(1)
+                .ok_or(Error::UnexpectedMessage)?;
+            let kgnb = Zeroizing::new(derive_kgnb(&kamf, ul_count).map_err(Error::Security)?);
             let protected = security
                 .protect(&accept.encode())
                 .map_err(Error::Security)?;
@@ -196,14 +296,44 @@ impl Controller {
             else {
                 return Err(Error::UnexpectedMessage);
             };
+            self.access_key = Some(kgnb);
+            self.initial_registration = None;
             Ok(protected)
         })();
         if result.is_err() {
             let _ = self.workflow.abort(attempt);
             self.security = None;
             self.authenticated_supi = None;
+            self.initial_registration = None;
+            self.pending_kamf = None;
+            self.access_key = None;
         }
         result
+    }
+
+    /// Single-use derived K_gNB for the trusted NGAP control-plane sender.
+    /// Available only after integrity-protected SMC Complete and replay validation.
+    /// Never log the key; transport caller must securely deliver it to the gNB.
+    pub fn take_access_security_key(&mut self) -> Option<Zeroizing<[u8; 32]>> {
+        if matches!(
+            self.workflow.state(),
+            State::AwaitingRegistrationComplete(_) | State::Registered(_)
+        ) {
+            self.access_key.take()
+        } else {
+            None
+        }
+    }
+    /// Previously replayed security capabilities verified by the NAS SMC.
+    pub fn verified_ue_security_capabilities(&self) -> Option<&[u8]> {
+        if matches!(
+            self.workflow.state(),
+            State::AwaitingRegistrationComplete(_) | State::Registered(_)
+        ) {
+            Some(&self.capabilities)
+        } else {
+            None
+        }
     }
 
     /// Only exposes the subscriber identity after the protected registration
@@ -246,7 +376,19 @@ impl Controller {
             return Err(Error::UnexpectedMessage);
         };
         let security = self.security.as_mut().ok_or(Error::UnexpectedMessage)?;
-        let plaintext = Zeroizing::new(security.unprotect(packet).map_err(Error::Security)?);
+        let before = security.rx_count();
+        let plaintext = match security.unprotect(packet) {
+            Ok(plain) => Zeroizing::new(plain),
+            Err(error) => {
+                if security.rx_count() != before {
+                    let _ = self.workflow.abort(attempt);
+                    self.security = None;
+                    self.authenticated_supi = None;
+                    self.access_key = None;
+                }
+                return Err(Error::Security(error));
+            }
+        };
         let result = (|| {
             let Message::RegistrationComplete(complete) =
                 nas::decode(&plaintext).map_err(Error::NasCodec)?
@@ -265,6 +407,7 @@ impl Controller {
             let _ = self.workflow.abort(attempt);
             self.security = None;
             self.authenticated_supi = None;
+            self.access_key = None;
         }
         result
     }
@@ -353,9 +496,10 @@ mod tests {
             nas::decode(&plain).unwrap(),
             Message::SecurityModeCommand(_)
         ));
-        let complete = nas::encode(&Message::SecurityModeComplete(
-            SecurityModeComplete::default(),
-        ))
+        let complete = nas::encode(&Message::SecurityModeComplete(SecurityModeComplete {
+            imeisv: None,
+            nas_message_container: Some(&req),
+        }))
         .unwrap();
         let sm_complete = ue.protect_security_mode_complete(&complete).unwrap();
         assert_eq!(sm_complete[1], 4);
@@ -416,5 +560,71 @@ mod tests {
         assert!(amf.security_mode_complete(&packet, &accept).is_err());
         assert!(matches!(amf.state(), State::AwaitingSecurityMode(_)));
         assert!(amf.registration_complete(&packet).is_err());
+    }
+    #[test]
+    fn smc_replay_mandatory_and_tamper_fail_closed() {
+        for kind in [0, 1, 2] {
+            let (mut auth, req, accept, snn) = setup(&CAPS);
+            let mut amf = Controller::default();
+            let c = amf.begin(&mut auth, &req, &snn).unwrap();
+            let (res, mut ue) = challenge_response(&c, &snn);
+            let smc = amf.authentication_response(&mut auth, &res).unwrap();
+            assert!(amf.take_access_security_key().is_none());
+            let command = ue.unprotect_security_mode_command(&smc, 0, &CAPS).unwrap();
+            let Message::SecurityModeCommand(command) = nas::decode(&command).unwrap() else {
+                panic!()
+            };
+            assert_eq!(command.additional_security_info, Some(2));
+            let mut changed = req.clone();
+            if kind == 1 {
+                let last = changed.len() - 1;
+                changed[last] ^= 0x80;
+            }
+            if kind == 2 {
+                changed[3] ^= 8;
+            }
+            let container = if kind == 0 {
+                None
+            } else {
+                Some(changed.as_slice())
+            };
+            let plain = nas::encode(&Message::SecurityModeComplete(SecurityModeComplete {
+                imeisv: None,
+                nas_message_container: container,
+            }))
+            .unwrap();
+            let packet = ue.protect_security_mode_complete(&plain).unwrap();
+            assert_eq!(
+                amf.security_mode_complete(&packet, &accept),
+                Err(Error::UnsupportedRegistration)
+            );
+            assert_eq!(amf.state(), State::Deregistered);
+            assert!(amf.take_access_security_key().is_none());
+            assert!(amf.verified_ue_security_capabilities().is_none());
+        }
+    }
+    #[test]
+    fn protected_additional_registration_ie_and_key_export() {
+        let (mut auth, req, accept, snn) = setup(&CAPS);
+        let mut amf = Controller::default();
+        let c = amf.begin(&mut auth, &req, &snn).unwrap();
+        let (res, mut ue) = challenge_response(&c, &snn);
+        let smc = amf.authentication_response(&mut auth, &res).unwrap();
+        ue.unprotect_security_mode_command(&smc, 0, &CAPS).unwrap();
+        let mut expanded = req.clone();
+        expanded.extend_from_slice(&[0x10, 1, 0]);
+        let plain = nas::encode(&Message::SecurityModeComplete(SecurityModeComplete {
+            imeisv: None,
+            nas_message_container: Some(&expanded),
+        }))
+        .unwrap();
+        let packet = ue.protect_security_mode_complete(&plain).unwrap();
+        amf.security_mode_complete(&packet, &accept).unwrap();
+        assert_eq!(
+            amf.verified_ue_security_capabilities(),
+            Some(CAPS.as_slice())
+        );
+        assert!(amf.take_access_security_key().is_some());
+        assert!(amf.take_access_security_key().is_none());
     }
 }

@@ -1,0 +1,19 @@
+[package]
+name = "icell-s1ap"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+[dependencies]
+ran-codec = { path="../ran-codec" }
+rasn = "=0.28.15"
+icell-identity = { path="../identity" }
+icell-eps-nas = { path="../eps-nas" }
+icell-eps-auth-nas = { path="../eps-auth-nas" }
+icell-eps-security = { path="../eps-security" }
+icell-mme-state = { path="../mme-state" }
+icell-hss-diameter = { path="../hss-diameter" }
+subtle = "2.6.1"
+zeroize = "1.8"
+[dev-dependencies]
+icell-aka = { path="../aka" }

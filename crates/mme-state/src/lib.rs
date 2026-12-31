@@ -56,6 +56,7 @@ pub enum StartError {
 pub struct AttachLab {
     phase: Phase,
     session_created: bool,
+    authentication_only: bool,
 }
 
 impl AttachLab {
@@ -77,6 +78,32 @@ impl AttachLab {
             Self {
                 phase: Phase::Authentication,
                 session_created: false,
+                authentication_only: false,
+            },
+            Action::VerifyAuthentication,
+        ))
+    }
+
+    /// Permit an ordinary initial IPv4 PDN envelope through authentication only.
+    /// Extra ESM or EMM IEs are not authorization; this path cannot create a session.
+    pub fn start_authentication_only(packet: &[u8]) -> Result<(Self, Action), StartError> {
+        let req = AttachRequest::decode(packet).map_err(StartError::Framing)?;
+        let e = req.esm_container;
+        if req.attach_type != 1
+            || req.nas_ksi != 7
+            || e.len() < 4
+            || e[0] != 0x02
+            || !(1..=254).contains(&e[1])
+            || e[2] != 0xd0
+            || e[3] != 0x11
+        {
+            return Err(StartError::UnsupportedAttachProfile);
+        }
+        Ok((
+            Self {
+                phase: Phase::Authentication,
+                session_created: false,
+                authentication_only: true,
             },
             Action::VerifyAuthentication,
         ))
@@ -106,7 +133,7 @@ impl AttachLab {
             (Phase::NasSecurity, Event::SecurityEstablished) => {
                 (Phase::Subscription, Action::CheckSubscription)
             }
-            (Phase::Subscription, Event::SubscriptionAuthorized) => {
+            (Phase::Subscription, Event::SubscriptionAuthorized) if !self.authentication_only => {
                 (Phase::SessionCreation, Action::CreateSession)
             }
             (Phase::SessionCreation, Event::SessionCreated) => {

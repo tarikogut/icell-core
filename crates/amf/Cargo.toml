@@ -1,0 +1,26 @@
+[package]
+name = "icell-amf"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Bounded NGAP/SCTP AMF access registration service"
+[dependencies]
+icell-config = { path = "../config" }
+icell-auth = { path = "../auth" }
+icell-identity = { path = "../identity" }
+icell-amf-nas = { path = "../amf-nas" }
+icell-amf-state = { path = "../amf-state" }
+icell-nas-accept = { path = "../nas-accept" }
+ran-codec = { path = "../ran-codec" }
+zeroize = "1"
+icell-session = { path = "../session" }
+icell-smf-session = { path = "../smf-session" }
+icell-nas-session = { path = "../nas-session" }
+icell-pfcp-session = { path = "../pfcp-session" }
+[target.'cfg(target_os = "linux")'.dependencies]
+ran-transport = { path = "../ran-transport" }
+icell-upf-n3 = { path = "../upf-n3" }
+
+[dev-dependencies]
+icell-nas-header = { path = "../nas-header" }

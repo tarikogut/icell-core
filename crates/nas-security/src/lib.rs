@@ -62,6 +62,16 @@ pub fn derive_kamf(kseaf: &[u8; 32], imsi: &str, abba: &[u8]) -> Result<[u8; 32]
     Ok(kdf(kseaf, 0x6d, &[imsi.as_bytes(), abba]))
 }
 
+/// TS 33.501 Annex A.9: native 3GPP K_gNB from K_AMF and the last verified
+/// uplink NAS COUNT (24-bit NAS count encoded as 32-bit). Do not pass the next
+/// counter value or reuse the result across a fresh access context.
+pub fn derive_kgnb(kamf: &[u8; 32], uplink_nas_count: u32) -> Result<[u8; 32], Error> {
+    if uplink_nas_count > MAX_NAS_COUNT {
+        return Err(Error::CountExhausted);
+    }
+    Ok(kdf(kamf, 0x6e, &[&uplink_nas_count.to_be_bytes(), &[1]]))
+}
+
 /// AES-128 NAS keys; no Debug/Clone and best-effort erasure on drop.
 pub struct NasKeys {
     pub knas_enc: [u8; 16],
@@ -660,5 +670,18 @@ mod tests {
             assert_eq!(amf.rx_count(), 0);
         }
         amf.unprotect_security_mode_complete(&packet).unwrap();
+    }
+    #[test]
+    fn kgnb_independent_reference() {
+        let k = hex("1b0a49127a9f6f5dd01760ab3f91bc6d6768f01b3c6377362aee9a0aedac17a0");
+        assert_eq!(
+            derive_kgnb(&k, 0).unwrap(),
+            hex("307414f84ecea8dd8ff9673a87c6a6ae6bddfb6cc2449ced22c7266acd3d48e1")
+        );
+        assert_ne!(derive_kgnb(&k, 1).unwrap(), derive_kgnb(&k, 0).unwrap());
+        assert_eq!(
+            derive_kgnb(&k, MAX_NAS_COUNT + 1),
+            Err(Error::CountExhausted)
+        );
     }
 }

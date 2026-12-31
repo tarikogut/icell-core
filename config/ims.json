@@ -1,0 +1,9 @@
+{
+  "listen": "127.0.0.1:5060",
+  "realm": "ims.invalid",
+  "scscf": "sip:scscf.ims.invalid",
+  "subscribers": [
+    {"public":"sip:alice@ims.invalid","private":"alice@ims.invalid"},
+    {"public":"sip:bob@ims.invalid","private":"bob@ims.invalid"}
+  ]
+}

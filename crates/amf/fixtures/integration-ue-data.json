@@ -1,0 +1,57 @@
+{
+  "network": {
+    "mcc": "999",
+    "mnc": "70",
+    "tac": 1,
+    "sst": 1,
+    "amf_name": "iCell-AMF",
+    "amf_region_id": 1,
+    "amf_set_id": 1,
+    "amf_pointer": 1,
+    "relative_capacity": 255
+  },
+  "ran": {
+    "gnb_id": 1,
+    "gnb_id_bits": 32,
+    "user_plane_peer": "127.0.0.3"
+  },
+  "subscriber": {
+    "msin": "1234567890",
+    "dnn": "internet",
+    "ue_pool": "10.45.0.0",
+    "ue_prefix": 24
+  },
+  "listen": {
+    "amf_ngap": "127.0.0.1:38412",
+    "nrf_sbi": "127.0.0.1:7777",
+    "chf_sbi": "127.0.0.1:7778",
+    "hss_s6a": "127.0.0.1:3868",
+    "hss_cx": "127.0.0.1:3870",
+    "ocs_diameter": "127.0.0.1:3869",
+    "runtime_health": "127.0.0.1:9090"
+  },
+  "planned": {
+    "mme_s1ap": "127.0.0.1:36412",
+    "upf_gtpu": "127.0.0.2:2152",
+    "smf_pfcp": "127.0.0.1:8805",
+    "ims_sip": "127.0.0.1:5060",
+    "amf_sbi": "127.0.0.1:7781",
+    "smf_sbi": "127.0.0.1:7782",
+    "udm_sbi": "127.0.0.1:7783",
+    "ausf_sbi": "127.0.0.1:7784",
+    "pcf_sbi": "127.0.0.1:7785",
+    "upf_pfcp": "127.0.0.2:8805"
+  },
+  "diameter": {
+    "realm": "icell.invalid",
+    "hss_host": "hss.icell.invalid",
+    "mme_host": "mme.icell.invalid",
+    "scscf_host": "scscf.icell.invalid",
+    "scscf_uri": "sip:scscf.icell.invalid",
+    "ims_visited_network": "icell.invalid",
+    "ocs_host": "ocs.icell.invalid",
+    "charging_peer_host": "pgw.icell.invalid",
+    "service_context": "data@icell.invalid",
+    "rating_group": 10
+  }
+}

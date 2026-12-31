@@ -306,6 +306,9 @@ fn validate_listener(
     if !is_loopback(listener.local_addr()?) {
         return Err(Error::Peer);
     }
+    validate_policy(policy, relay)
+}
+fn validate_policy(policy: &PeerPolicy<'_>, relay: Option<&RelayPeer<'_>>) -> Result<(), Error> {
     crate::validate_peer(policy)?;
     if let Some(r) = relay {
         for id in [r.host, r.realm] {
@@ -347,6 +350,23 @@ pub async fn serve_continuous<B: Backend>(
             eprintln!("HSS peer connection rejected or interrupted");
         }
     }
+}
+/// Serve an already accepted loopback connection with the supplied immutable
+/// per-connection snapshot. Validate the actual local/remote socket addresses
+/// and policy, not a caller-provided remote identity.
+pub async fn serve_accepted<B: Backend>(
+    socket: TcpStream,
+    policy: &PeerPolicy<'_>,
+    application: Application,
+    backend: &B,
+    relay: Option<&RelayPeer<'_>>,
+) -> Result<usize, Error> {
+    if !is_loopback(socket.local_addr()?) {
+        return Err(Error::Peer);
+    }
+    let peer = socket.peer_addr()?;
+    validate_policy(policy, relay)?;
+    serve_connection(socket, peer, policy, application, backend, relay).await
 }
 async fn serve_connection<B: Backend>(
     mut socket: TcpStream,

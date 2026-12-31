@@ -44,8 +44,43 @@ pub async fn exchange(
     expected_response_teid: u32,
     deadline: Duration,
 ) -> Result<Packet> {
+    exchange_profile(
+        socket,
+        peer,
+        request,
+        expected_response_teid,
+        deadline,
+        Packet::validate_s8,
+    )
+    .await
+}
+pub async fn exchange_s11(
+    socket: &UdpSocket,
+    peer: SocketAddr,
+    request: &Packet,
+    expected_response_teid: u32,
+    deadline: Duration,
+) -> Result<Packet> {
+    exchange_profile(
+        socket,
+        peer,
+        request,
+        expected_response_teid,
+        deadline,
+        Packet::validate_s11,
+    )
+    .await
+}
+async fn exchange_profile(
+    socket: &UdpSocket,
+    peer: SocketAddr,
+    request: &Packet,
+    expected_response_teid: u32,
+    deadline: Duration,
+    validate: fn(&Packet) -> crate::Result<()>,
+) -> Result<Packet> {
     check(socket, peer)?;
-    request.validate_s8()?;
+    validate(request)?;
     if request.message_type.response().is_none() || expected_response_teid == 0 {
         return Err(TransportError::Correlation);
     }
@@ -60,7 +95,7 @@ pub async fn exchange(
             return Err(TransportError::Correlation);
         }
         let response = Packet::decode(&buf[..n])?;
-        response.validate_s8()?;
+        validate(&response)?;
         response_matches(request, &response, expected_response_teid)?;
         Ok(response)
     })
@@ -78,6 +113,29 @@ pub async fn serve_once<F>(
 where
     F: FnOnce(&Packet) -> crate::Result<(Packet, u32)>,
 {
+    serve_once_profile(socket, peer, deadline, handler, Packet::validate_s8).await
+}
+pub async fn serve_once_s11<F>(
+    socket: &UdpSocket,
+    peer: SocketAddr,
+    deadline: Duration,
+    handler: F,
+) -> Result<()>
+where
+    F: FnOnce(&Packet) -> crate::Result<(Packet, u32)>,
+{
+    serve_once_profile(socket, peer, deadline, handler, Packet::validate_s11).await
+}
+async fn serve_once_profile<F>(
+    socket: &UdpSocket,
+    peer: SocketAddr,
+    deadline: Duration,
+    handler: F,
+    validate: fn(&Packet) -> crate::Result<()>,
+) -> Result<()>
+where
+    F: FnOnce(&Packet) -> crate::Result<(Packet, u32)>,
+{
     check(socket, peer)?;
     timeout(deadline, async {
         let mut buf = [0; crate::MAX_PACKET + 1];
@@ -86,13 +144,50 @@ where
             return Err(TransportError::Correlation);
         }
         let req = Packet::decode(&buf[..n])?;
-        req.validate_s8()?;
+        validate(&req)?;
         if req.message_type.response().is_none() {
             return Err(TransportError::Correlation);
         }
         let (response, expected_teid) = handler(&req)?;
-        response.validate_s8()?;
+        validate(&response)?;
         response_matches(&req, &response, expected_teid)?;
+        let bytes = response.encode()?;
+        if socket.send_to(&bytes, source).await? != bytes.len() {
+            return Err(TransportError::Correlation);
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|_| TransportError::Timeout)?
+}
+
+/// S11 peer handler may await a separate, correlated S8 request before
+/// answering the MME. Exactly one bounded datagram exchange.
+pub async fn serve_once_s11_async<F, Fut>(
+    socket: &UdpSocket,
+    peer: SocketAddr,
+    deadline: Duration,
+    handler: F,
+) -> Result<()>
+where
+    F: FnOnce(Packet) -> Fut,
+    Fut: std::future::Future<Output = crate::Result<(Packet, u32)>>,
+{
+    check(socket, peer)?;
+    timeout(deadline, async {
+        let mut buf = [0; crate::MAX_PACKET + 1];
+        let (n, source) = socket.recv_from(&mut buf).await?;
+        if source != peer {
+            return Err(TransportError::Correlation);
+        }
+        let req = Packet::decode(&buf[..n])?;
+        req.validate_s11()?;
+        if req.message_type.response().is_none() {
+            return Err(TransportError::Correlation);
+        }
+        let (response, expected) = handler(req.clone()).await?;
+        response.validate_s11()?;
+        response_matches(&req, &response, expected)?;
         let bytes = response.encode()?;
         if socket.send_to(&bytes, source).await? != bytes.len() {
             return Err(TransportError::Correlation);

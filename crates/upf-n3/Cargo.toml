@@ -1,0 +1,14 @@
+[package]
+name = "icell-upf-n3"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+description = "GTP-U N3 endpoint with session-bound IPv4 gateway"
+[dependencies]
+icell-session = { path = "../session" }
+icell-gtpu = { path = "../gtpu" }
+icell-upf-packet = { path = "../upf-packet" }
+tokio = { version = "1", features = ["net", "sync", "rt", "macros", "time"] }
+[dev-dependencies]
+icell-identity = { path = "../identity" }

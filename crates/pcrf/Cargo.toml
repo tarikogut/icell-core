@@ -1,0 +1,10 @@
+[package]
+name = "icell-pcrf"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Restricted iCell Core Gx/Rx Diameter policy wire adapter"
+[dependencies]
+diameter = { path = "../diameter" }
+icell-pcf = { path = "../pcf" }
+serde_json = "1"

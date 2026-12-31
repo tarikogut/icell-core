@@ -565,6 +565,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "icell-amf"
+version = "0.1.0"
+dependencies = [
+ "icell-amf-nas",
+ "icell-amf-state",
+ "icell-auth",
+ "icell-config",
+ "icell-identity",
+ "icell-nas-accept",
+ "icell-nas-header",
+ "icell-nas-session",
+ "icell-pfcp-session",
+ "icell-session",
+ "icell-smf-session",
+ "icell-upf-n3",
+ "ran-codec",
+ "ran-transport",
+ "zeroize",
+]
+
+[[package]]
 name = "icell-amf-auth"
 version = "0.1.0"
 dependencies = [
@@ -663,6 +684,7 @@ dependencies = [
  "icell-identity",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tokio-postgres",
 ]
 
@@ -676,8 +698,12 @@ dependencies = [
  "icell-config",
  "icell-hss-diameter",
  "icell-hss-pg",
+ "icell-ims-service",
  "icell-mvno-pg",
  "icell-nrf-sbi",
+ "icell-pcf",
+ "serde",
+ "serde_json",
  "tokio",
  "tokio-postgres",
 ]
@@ -745,6 +771,23 @@ name = "icell-identity"
 version = "0.1.0"
 
 [[package]]
+name = "icell-ims-service"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "icell-aka",
+ "icell-hss-diameter",
+ "icell-hss-pg",
+ "icell-rtp",
+ "ims-sip",
+ "md-5",
+ "subtle",
+ "tokio",
+ "tokio-postgres",
+ "zeroize",
+]
+
+[[package]]
 name = "icell-integration-demo"
 version = "0.1.0"
 dependencies = [
@@ -771,10 +814,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "icell-mme"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.2.17",
+ "icell-aka",
+ "icell-config",
+ "icell-eps-auth-nas",
+ "icell-eps-security",
+ "icell-hss-diameter",
+ "icell-identity",
+ "icell-s1ap",
+ "ran-transport",
+ "zeroize",
+]
+
+[[package]]
 name = "icell-mme-state"
 version = "0.1.0"
 dependencies = [
  "icell-eps-nas",
+]
+
+[[package]]
+name = "icell-msrp"
+version = "0.1.0"
+dependencies = [
+ "tokio",
 ]
 
 [[package]]
@@ -917,6 +983,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "icell-pcf"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "serde",
+ "serde_json",
+ "subtle",
+ "tokio",
+]
+
+[[package]]
+name = "icell-pcf-client"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "icell-amf-nas",
+ "icell-identity",
+ "icell-pcf",
+ "icell-session",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "icell-pcrf"
+version = "0.1.0"
+dependencies = [
+ "diameter",
+ "icell-pcf",
+ "serde_json",
+]
+
+[[package]]
 name = "icell-pfcp"
 version = "0.1.0"
 
@@ -936,6 +1041,16 @@ dependencies = [
  "icell-gtpu",
  "icell-session",
  "icell-upf-packet",
+]
+
+[[package]]
+name = "icell-prins"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "ring",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -973,6 +1088,30 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "icell-rtp"
+version = "0.1.0"
+dependencies = [
+ "tokio",
+]
+
+[[package]]
+name = "icell-s1ap"
+version = "0.1.0"
+dependencies = [
+ "icell-aka",
+ "icell-eps-auth-nas",
+ "icell-eps-nas",
+ "icell-eps-security",
+ "icell-hss-diameter",
+ "icell-identity",
+ "icell-mme-state",
+ "ran-codec",
+ "rasn",
+ "subtle",
+ "zeroize",
 ]
 
 [[package]]
@@ -1014,9 +1153,32 @@ name = "icell-smf-session"
 version = "0.1.0"
 dependencies = [
  "icell-amf-nas",
+ "icell-identity",
  "icell-nas-session",
  "icell-nas-transport",
  "icell-session",
+]
+
+[[package]]
+name = "icell-smpp"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "subtle",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
+name = "icell-upf-n3"
+version = "0.1.0"
+dependencies = [
+ "icell-gtpu",
+ "icell-identity",
+ "icell-session",
+ "icell-upf-packet",
+ "tokio",
 ]
 
 [[package]]

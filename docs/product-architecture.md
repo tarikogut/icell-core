@@ -31,16 +31,18 @@ deliberately isolated; production claims require independent evidence.
   privilege, service health/readiness, structured redacted logs/metrics,
   peer trust and TLS, deployment, backup/restore, HA and scale.
 
+Separate `iCell Management` API and CLI use authenticated local REST, conditional config writes and validated hot reload; core and management are independently versioned.
+
 ## Current release gate matrix
 
 | Gate | Current evidence | Mandatory before claiming production |
 | --- | --- | --- |
 | Install and lifecycle | Multi-service runtime with persistent PostgreSQL, readiness, SIGTERM, Docker packaging | Repeatable multi-host release, authenticated transport, independent readiness for all required NFs, resource/performance measurements |
-| 5G registration | Real NG Setup against independent UERANSIM; protected NAS in process | Independent UE registration/AKA/security/context establishment with actual N2 and SBI; PDU through real N3/N4 and isolated UE IP |
-| 4G EPC | EPS security, MME state, HSS/S6a, S8 GTPv2-C and GTP-U pieces | Independent eNB/UE attach, real S1AP, S11/S8, EPS bearer and end-to-end data/teardown |
+| 5G registration | Independent UERANSIM 5G AKA, protected registration, PDU, actual bounded PFCP Establish/Modify/Delete, UE TUN and N3 gateway ping | Persistent multi-UE AMF, actual SBI and distributed production N4/PFCP, forwarding and mobility |
+| 4G EPC | EPS security, MME SCTP, independent srsENB S1 Setup, typed S1AP/default E-RAB, HSS/S6a and real S11/S8 GTPv2-C plus GTP-U | Independent eNB/UE attach, real S1AP, S11/S8, EPS bearer and end-to-end data/teardown |
 | Charging and MVNO | Transactional PostgreSQL balance and subscriber/tenant isolation, Gy/Ro/CHF, configured supervised runtime | Full authenticated admin/BSS API, durable multi-service/NF state and audit, PFCP usage reporting, billing/reconciliation, production data/key handling |
 | Home-routed roaming | Partner policy, DRA→HSS, secure N32-C/TLS forwarding, N16 and configured S8/N9 control/data integration | Independent visited/home EPC/5GC instances, authenticated real network links, complete PRINS where applicable, actual UE attach/data, billing and failure/recovery |
-| IMS | SIP and HSS Cx vectors, charging component | Real IMS registration, P/I/S-CSCF routing, AKA, QoS and media; independent two-UE VoLTE/VoNR |
+| IMS | Two SIP UAs, HSS AKA, collocated P/I/S-CSCF, SIP dialog and bidirectional RTP over loopback; SMPP and MSRP/CPIM | Independent two-UE VoLTE/VoNR, real bearer QoS, SMSF/SS7 and full RCS |
 | Security/HA | Explicit isolated trust boundaries, bounded parsers, checked DB transactions, ephemeral test credentials | Production TLS/cert and NF auth, durable HSS key management/HSM, threat review/fuzz/DoS, privilege and tenant isolation audit, backups, failover and load tests |
 
 Current product code must not claim full 3GPP conformance or expose network

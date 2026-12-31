@@ -4,6 +4,7 @@
 //! NF adapters still require authenticated production transports and hardening.
 use std::{
     io::{self, Read},
+    path::PathBuf,
     time::Duration,
 };
 use tokio::{
@@ -62,7 +63,11 @@ pub async fn connect(config: &tokio_postgres::Config) -> io::Result<Client> {
 /// Called only after all implemented service sockets are bound and migrations
 /// have succeeded. 503 when the persistent DB probe fails. This is availability
 /// of the enabled subset, NOT an operational mobile network certification.
-pub async fn readiness(listener: TcpListener, db: &Client) -> io::Result<()> {
+pub async fn readiness(
+    listener: TcpListener,
+    db: &Client,
+    store: &icell_config::ReloadStore,
+) -> io::Result<()> {
     if !listener.local_addr()?.ip().is_loopback() {
         return Err(io::Error::other("integration health requires loopback"));
     }
@@ -90,21 +95,19 @@ pub async fn readiness(listener: TcpListener, db: &Client) -> io::Result<()> {
         let (status, body) = if line == b"GET /readyz HTTP/1.1\r"
             || line == b"GET /readyz HTTP/1.0\r"
         {
+            let snapshot = store.snapshot()?;
             if matches!(
                 timeout(Duration::from_secs(2), db.simple_query("SELECT 1")).await,
                 Ok(Ok(_))
             ) {
-                ("200 OK","{\"status\":\"ready\",\"scope\":\"configured-integration-services\",\"services\":[\"NRF\",\"CHF\",\"HSS-S6a\",\"HSS-Cx\",\"OCS\"]}")
+                ("200 OK",format!("{{\"status\":\"ready\",\"scope\":\"configured-integration-services\",\"services\":[\"NRF\",\"CHF\",\"HSS-S6a\",\"HSS-Cx\",\"OCS\"],\"configHash\":\"{}\",\"configGeneration\":{}}}",snapshot.config_hash,snapshot.generation))
             } else {
-                (
-                    "503 Service Unavailable",
-                    "{\"status\":\"database-unavailable\"}",
-                )
+                ("503 Service Unavailable",format!("{{\"status\":\"database-unavailable\",\"configHash\":\"{}\",\"configGeneration\":{}}}",snapshot.config_hash,snapshot.generation))
             }
         } else if line == b"GET /healthz HTTP/1.1\r" || line == b"GET /healthz HTTP/1.0\r" {
-            ("200 OK", "{\"status\":\"alive\"}")
+            ("200 OK", "{\"status\":\"alive\"}".to_owned())
         } else {
-            ("404 Not Found", "{\"status\":\"not-found\"}")
+            ("404 Not Found", "{\"status\":\"not-found\"}".to_owned())
         };
         let response=format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len());
         let _ = timeout(
@@ -114,6 +117,65 @@ pub async fn readiness(listener: TcpListener, db: &Client) -> io::Result<()> {
         .await;
     }
 }
+/// Poll the original file path (atomic rename supported). A changed byte hash
+/// must be stable over two polls; invalid or immutable updates preserve the last
+/// good version. No mutation API, no file contents or peer IDs in logs.
+pub async fn watch_config(
+    path: Option<PathBuf>,
+    store: &icell_config::ReloadStore,
+) -> io::Result<()> {
+    let Some(path) = path else {
+        return std::future::pending::<io::Result<()>>().await;
+    };
+    let mut interval = tokio::time::interval(Duration::from_millis(250));
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut observed: Option<String> = None;
+    let mut attempted: Option<String> = None;
+    let mut file_error = false;
+    loop {
+        interval.tick().await;
+        let bytes = match icell_config::read_bytes(&path) {
+            Ok(v) => {
+                file_error = false;
+                v
+            }
+            Err(_) => {
+                if !file_error {
+                    eprintln!(
+                        "iCell config reload file unavailable; retained last good configuration"
+                    );
+                    file_error = true;
+                }
+                observed = None;
+                continue;
+            }
+        };
+        let hash = icell_config::config_hash(&bytes);
+        if hash == store.snapshot()?.config_hash {
+            observed = None;
+            attempted = None;
+            continue;
+        }
+        if observed.as_ref() != Some(&hash) {
+            observed = Some(hash);
+            attempted = None;
+            continue;
+        }
+        if attempted.as_ref() == Some(&hash) {
+            continue;
+        }
+        attempted = Some(hash);
+        match store.reload(&bytes) {
+            Ok(true) => eprintln!(
+                "iCell configuration reloaded (new connections only), generation {}",
+                store.snapshot()?.generation
+            ),
+            Ok(false) => {}
+            Err(_) => eprintln!("iCell config reload rejected; retained last good configuration"),
+        }
+    }
+}
+
 pub async fn shutdown() -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -123,5 +185,57 @@ pub async fn shutdown() -> io::Result<()> {
     #[cfg(not(unix))]
     {
         tokio::signal::ctrl_c().await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use icell_config::{ConfigSnapshot, ReloadStore};
+
+    #[tokio::test]
+    async fn watcher_accepts_stable_atomic_update_and_retains_last_good() {
+        let bytes = include_bytes!("../../../config/integration.json");
+        let store = ReloadStore::new(ConfigSnapshot::parse(bytes).unwrap());
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("icell-watch-test-{}-{unique}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("active.json");
+        let candidate = dir.join("candidate.json");
+        std::fs::write(&path, bytes).unwrap();
+        let watcher_store = store.clone();
+        let watcher_path = path.clone();
+        let task =
+            tokio::spawn(async move { watch_config(Some(watcher_path), &watcher_store).await });
+        let mut v: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        v["diameter"]["mme_host"] = serde_json::json!("new-mme.icell.invalid");
+        let accepted = serde_json::to_vec(&v).unwrap();
+        std::fs::write(&candidate, &accepted).unwrap();
+        std::fs::rename(&candidate, &path).unwrap();
+        let result = timeout(Duration::from_secs(3), async {
+            loop {
+                if store.snapshot().unwrap().generation == 2 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        let active = store.snapshot().unwrap();
+        std::fs::write(&candidate, b"{invalid").unwrap();
+        std::fs::rename(&candidate, &path).unwrap();
+        tokio::time::sleep(Duration::from_millis(750)).await;
+        let retained = store.snapshot().unwrap();
+        task.abort();
+        let _ = task.await;
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(result.is_ok());
+        assert_eq!(active.config_hash, icell_config::config_hash(&accepted));
+        assert_eq!(retained.generation, 2);
+        assert_eq!(retained.config_hash, active.config_hash);
     }
 }

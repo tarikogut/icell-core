@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! Narrow TS 29.274 Release 8 GTPv2-C IPv4 codec, no deployed network.
 use icell_identity::Plmn;
+pub mod s11;
 pub mod transport;
 pub const MAX_PACKET: usize = 4096;
 const MAX_IES: usize = 32;
@@ -141,7 +142,8 @@ fn decode_imsi(data: &[u8]) -> Result<String> {
     Ok(s)
 }
 fn decode_fteid(data: &[u8]) -> Result<Fteid> {
-    if data.len() != 9 || data[0] & 0xe0 != 0x80 || !matches!(data[0] & 31, 4..=7) {
+    if data.len() != 9 || data[0] & 0xe0 != 0x80 || !matches!(data[0] & 31, 0 | 1 | 4..=7 | 10 | 11)
+    {
         return Err(Error::InvalidIe(87));
     }
     let f = Fteid {
@@ -149,7 +151,7 @@ fn decode_fteid(data: &[u8]) -> Result<Fteid> {
         teid: read_u32(&data[1..5]),
         ipv4: [data[5], data[6], data[7], data[8]],
     };
-    if f.teid == 0 || f.ipv4 == [0; 4] {
+    if (f.teid == 0 && f.interface_type != 7) || f.ipv4 == [0; 4] {
         return Err(Error::InvalidIe(87));
     }
     Ok(f)
@@ -189,6 +191,7 @@ fn validate_ie(ie: &Ie, depth: usize) -> Result<()> {
         }
         72 => d.len() == 8,
         73 => d.len() == 1 && (5..=15).contains(&d[0]),
+        77 => d.as_slice() == [8, 0],
         79 => d.len() == 5 && d[0] == 1,
         80 => {
             d.len() == 22
@@ -316,7 +319,7 @@ impl Ie {
         Self::new(71, 0, data)
     }
     pub fn fteid(instance: u8, f: Fteid) -> Result<Self> {
-        if !matches!(f.interface_type, 4..=7) {
+        if !matches!(f.interface_type, 0 | 1 | 4..=7 | 10 | 11) {
             return Err(Error::InvalidIe(87));
         }
         let mut b = vec![0x80 | f.interface_type];
@@ -451,7 +454,7 @@ fn allow(ies: &[Ie], fields: &[(u8, u8)]) -> Result<()> {
 }
 fn endpoint(ie: &Ie, interface: u8) -> Result<Fteid> {
     let f = ie.as_fteid()?;
-    if f.interface_type != interface {
+    if f.interface_type != interface || f.teid == 0 {
         return Err(Error::Profile);
     }
     Ok(f)
