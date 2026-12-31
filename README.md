@@ -11,7 +11,7 @@ Independent Rust telecom software for a deployable 4G EPC, 5G SA and future 6G o
 | NGAP / SCTP | Real aligned-PER setup and bounded Initial UE/Uplink/Downlink NAS Transport codecs; real Linux SCTP; UERANSIM v3.4.0 independent NG Setup success | Restricted synthetic gNB profile; NAS transport codecs not yet connected to AMF network state |
 | NRF | Bounded NF registration/discovery/heartbeat, loopback HTTP/2 REST subset | No full 3GPP schemas, TLS, authorization or production deployment |
 | SMF / UPF | Protected N1 SM IPv4 establishment, authorization, tentative IPv4/TEID allocation, simulated trusted RAN confirmation; GTP-U IPv4/QFI packet handling, cleanup | No real N2/PFCP session binding, UDP/TUN or actual internet forwarding |
-| PFCP | Headers and heartbeat codecs | Scoped PFCP session rule codec and transactional UDP proof; no complete association/usage reporting or production UPF forwarding |
+| PFCP | Headers, heartbeat, scoped session PDR/FAR codec and transactional UDP establishment/modification/deletion | No complete association/usage reporting or production UPF forwarding |
 | OCS / charging | Rust prepaid rating, reservation, update, termination, replay protection; PostgreSQL transactional ledger and journal; integrated prepaid SMF/UPF integration gate | Single rating group, integration credits, no production billing or actual PFCP accounting |
 | Gy/Ro / CHF / Nchf | RFC 8506 CCR/CCA with real Tokio TCP loopback and TS 32.291 Nchf Create/Update/Release with Hyper HTTP/2 loopback; standard-shaped codecs | Restricted profile; actual PostgreSQL-backed CHF and Diameter adapter shared-balance test; Nchf quota client tested over independent HTTP/2 loopback; no external NF interoperability claimed |
 | LTE / MME | EPS Attach Request and AKA/SMC codecs, synthetic EPS AKA/KASME and protected AES NAS Security Mode, attach workflow | No independent eNB/UE attach, LTE bearer or S/P-GW |
@@ -45,8 +45,8 @@ The full offline demo uses synthetic credentials, documentation IPs, no sockets,
 Docker (no published ports and no runtime network):
 
     docker build --target tests -t icell-core:tests .
-    docker build -t icell-core:integration .
-    docker run --rm --network none icell-core:integration
+    docker build -t icell-core:integration-demo .
+    docker run --rm --network none icell-core:integration-demo
 
 Linux-only SCTP tests bind loopback; native macOS covers portable Rust tests. The independent UERANSIM NG Setup evidence, fixture and limitations are in [ran-codec](crates/ran-codec/README.md). Do not use the integration profile on public RF or operational networks.
 
@@ -68,4 +68,4 @@ Use `cargo run -p icell-roaming-data -- --config config/home-routed.json`. Two s
 
 ## Product acceptance gates
 
-See [architecture and acceptance gates](docs/architecture.md). Each claim requires a repeatable test with original code and synthetic data. Complete independent 5G UE registration over N2, real N3/N4 session setup and isolated data connectivity come before real VoNR. LTE attach with a separate eNB/UE, EPC bearers, IMS registration, SIP routing, media and dedicated QoS remain distinct milestones. 6G study work stays separate until applicable technical standards are sufficiently defined and testable.
+See the [product architecture and release gates](docs/product-architecture.md) and [protocol architecture](docs/architecture.md). Each claim requires a repeatable test with original code and synthetic data. Complete independent 5G UE registration over N2, real N3/N4 session setup and isolated data connectivity come before real VoNR. LTE attach with a separate eNB/UE, EPC bearers, IMS registration, SIP routing, media and dedicated QoS remain distinct milestones. 6G study work stays separate until applicable technical standards are sufficiently defined and testable.
