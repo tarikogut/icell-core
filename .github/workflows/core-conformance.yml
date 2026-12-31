@@ -1,0 +1,126 @@
+name: Core conformance
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  workspace:
+    name: Native workspace (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install Linux SCTP
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsctp-dev
+          test -d /proc/net/sctp || sudo modprobe sctp
+      - name: Rust toolchain
+        run: rustup toolchain install 1.95.0 --profile minimal && rustup default 1.95.0
+      - name: Check evidence gate failure paths
+        run: ci/self-test-evidence.sh
+      - name: Test locked workspace
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/icell-evidence"
+          ci/run-workspace.sh | tee "$RUNNER_TEMP/icell-evidence/workspace.txt"
+      - name: Upload sanitized test counters
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: workspace-${{ matrix.os }}
+          path: ${{ runner.temp }}/icell-evidence/workspace.txt
+          if-no-files-found: ignore
+
+  postgres:
+    name: Disposable PostgreSQL integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Rust and local dependencies
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          rustup default 1.95.0
+          sudo apt-get update
+          sudo apt-get install -y postgresql postgresql-server-dev-all libsctp-dev
+          test -d /proc/net/sctp || sudo modprobe sctp
+      - name: Execute ignored integrations
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/icell-evidence"
+          ci/run-postgres.sh | tee "$RUNNER_TEMP/icell-evidence/postgres.txt"
+      - name: Verify database outage, restore and restart
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/icell-evidence"
+          ci/run-recovery.sh | tee "$RUNNER_TEMP/icell-evidence/recovery.txt"
+      - name: Upload sanitized proof
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: postgres
+          path: |
+            ${{ runner.temp }}/icell-evidence/postgres.txt
+            ${{ runner.temp }}/icell-evidence/recovery.txt
+          if-no-files-found: ignore
+
+  ueransim:
+    name: Independent 5G registration, session, N3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Linux simulation prerequisites
+        run: |
+          test -d /proc/net/sctp || sudo modprobe sctp
+          test -c /dev/net/tun || sudo modprobe tun
+      - name: Build and run pinned independent UE/gNB
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/icell-evidence"
+          ci/run-independent.sh 5g | tee "$RUNNER_TEMP/icell-evidence/ueransim.txt"
+      - name: Upload allowlisted proof only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: independent-ueransim
+          path: ${{ runner.temp }}/icell-evidence/ueransim.txt
+          if-no-files-found: ignore
+
+  srsran:
+    name: Independent LTE full attach/data gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Linux SCTP and TUN
+        run: |
+          test -d /proc/net/sctp || sudo modprobe sctp
+          test -c /dev/net/tun || sudo modprobe tun
+      - name: Run pinned ZMQ-only eNB/UE and require full attach/data evidence
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/icell-evidence"
+          ci/run-independent.sh lte | tee "$RUNNER_TEMP/icell-evidence/srsran.txt"
+      - name: Upload allowlisted partial or complete proof
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: independent-srsran
+          path: ${{ runner.temp }}/icell-evidence/srsran.txt
+          if-no-files-found: ignore
