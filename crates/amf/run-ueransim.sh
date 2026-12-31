@@ -21,7 +21,7 @@ cp "$fixture/ueransim-gnb.yaml" "$tmp/gnb.yaml"
 cp "$fixture/integration-ue-data.json" "$tmp/config.json"
 mkdir "$tmp/target"
 # Build phase may fetch crates via the public registry; runtime has no network.
-docker run --rm -v "$root:/src:ro" -v "$tmp/target:/target" -w /src \
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e CARGO_HOME=/tmp/icell-cargo -v "$root:/src:ro" -v "$tmp/target:/target" -w /src \
   -e CARGO_TARGET_DIR=/target rust:1.95.0-bookworm cargo build --locked -j 2 -p icell-amf
 docker run --rm --network none --cap-add NET_ADMIN --device /dev/net/tun \
   -v "$tmp:/test:ro" -e ICELL_INTEGRATION_TEST=1 \

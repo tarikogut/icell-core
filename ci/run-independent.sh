@@ -51,7 +51,7 @@ lte)
   echo "Independent srsRAN 4G eea87b1d893ae58e0b08bc381730c502024ae71f (ZMQ only)"
   docker build -f ci/Dockerfile.srsran -t icell-ci-srsran:eea87b1 ci >"$work/build.log" 2>&1 || { echo "FAIL pinned srsRAN image build"; exit 1; }
   mkdir "$work/target"
-  docker run --rm -v "$root:/src:ro" -v "$work/target:/target" -w /src -e CARGO_TARGET_DIR=/target rust:1.95.0-bookworm cargo build --locked -j 2 -p icell-mme >"$work/core-build.log" 2>&1 || { echo "FAIL Linux MME build"; exit 1; }
+  docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e CARGO_HOME=/tmp/icell-cargo -v "$root:/src:ro" -v "$work/target:/target" -w /src -e CARGO_TARGET_DIR=/target rust:1.95.0-bookworm cargo build --locked -j 2 -p icell-mme >"$work/core-build.log" 2>&1 || { echo "FAIL Linux MME build"; exit 1; }
   test -c /dev/net/tun || { echo "FAIL TUN device unavailable"; exit 1; }
   export ICELL_FFTW_ESTIMATE=1
   unset ICELL_LTE_DIAG_DIR
