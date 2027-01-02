@@ -214,12 +214,18 @@ impl RemoteAmf {
     /// Verify independently confirmed owner and tunnel identities, not simply
     /// the number of populated slots. The returned proof contains no IDs.
     pub fn distinct_confirmed_four(&self) -> bool {
+        self.distinct_confirmed(4)
+    }
+    pub fn distinct_confirmed_eight(&self) -> bool {
+        self.distinct_confirmed(8)
+    }
+    fn distinct_confirmed(&self, expected: u8) -> bool {
         let owners = self.contexts.values().filter_map(|ue| {
             let (lease, ran) = ue.active.as_ref()?;
             let supi = ue.controller.registered_supi()?;
             Some((ue.amf, ue.ran, supi.imsi(), lease, *ran))
         });
-        distinct_four(owners)
+        distinct_scale(owners, expected)
     }
     pub fn registered_count(&self) -> usize {
         self.contexts
@@ -593,9 +599,13 @@ fn downlink(ue: &Ue, nas: Vec<u8>, status: Status) -> Result<Output> {
     ))
 }
 
-fn distinct_four<'a>(
+fn distinct_scale<'a>(
     owners: impl Iterator<Item = (u64, u32, &'a str, &'a Lease, RanPeer)>,
+    expected: u8,
 ) -> bool {
+    if !matches!(expected, 4 | 8) {
+        return false;
+    }
     let (mut amf, mut ran_ids, mut supis, mut leases, mut paas, mut up, mut down) = (
         BTreeSet::new(),
         BTreeSet::new(),
@@ -626,14 +636,18 @@ fn distinct_four<'a>(
             return false;
         }
     }
-    count == 4 && paas == (2..=5).map(|last| Ipv4Addr::new(10, 45, 0, last)).collect()
+    count == expected
+        && paas
+            == (2..=expected + 1)
+                .map(|last| Ipv4Addr::new(10, 45, 0, last))
+                .collect()
 }
 
 #[cfg(test)]
 mod scale_tests {
     use super::*;
-    fn owners() -> Vec<(Lease, RanPeer)> {
-        (0..4)
+    fn owners_n(n: u64) -> Vec<(Lease, RanPeer)> {
+        (0..n)
             .map(|i| {
                 (
                     Lease {
@@ -654,12 +668,19 @@ mod scale_tests {
             })
             .collect()
     }
-    fn proof(v: &[(Lease, RanPeer)]) -> bool {
-        distinct_four(
+    fn owners() -> Vec<(Lease, RanPeer)> {
+        owners_n(4)
+    }
+    fn proof_n(v: &[(Lease, RanPeer)], n: u8) -> bool {
+        distinct_scale(
             v.iter()
                 .enumerate()
                 .map(|(i, (l, r))| (i as u64 + 1, i as u32, l.imsi.as_str(), l, *r)),
+            n,
         )
+    }
+    fn proof(v: &[(Lease, RanPeer)]) -> bool {
+        proof_n(v, 4)
     }
     #[test]
     fn four_confirmed_tunnel_identities_are_distinct() {
@@ -679,6 +700,27 @@ mod scale_tests {
                 _ => v[3].0.ue_ipv4 = Ipv4Addr::new(10, 45, 0, 6),
             }
             assert!(!proof(&v));
+        }
+    }
+    #[test]
+    fn eight_confirmed_requires_exact_distinct_owners_tunnels_and_pool() {
+        let v = owners_n(8);
+        assert!(proof_n(&v, 8));
+        assert!(!proof_n(&v[..7], 8));
+        assert!(!proof_n(&v, 4));
+        assert!(!proof_n(&owners_n(20), 20));
+        for field in 0..7 {
+            let mut v = owners_n(8);
+            match field {
+                0 => v[7].0.imsi = v[0].0.imsi.clone(),
+                1 => v[7].0.id = v[0].0.id,
+                2 => v[7].0.ue_ipv4 = v[0].0.ue_ipv4,
+                3 => v[7].0.upf_teid = v[0].0.upf_teid,
+                4 => v[7].1.teid = v[0].1.teid,
+                5 => v[7].0.ue_ipv4 = Ipv4Addr::new(10, 45, 0, 10),
+                _ => v[7].1.ip = Ipv4Addr::new(127, 0, 0, 4),
+            }
+            assert!(!proof_n(&v, 8));
         }
     }
 }

@@ -55,26 +55,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Err(std::env::VarError::NotPresent) => false,
         _ => return Err("invalid four UE opt-in".into()),
     };
-    if four
-        && (sip_signaling
-            || expected != 4
+    let eight = match std::env::var("ICELL_5GC_EIGHT_UE_TEST") {
+        Ok(v) if v == "1" => true,
+        Err(std::env::VarError::NotPresent) => false,
+        _ => return Err("invalid eight UE opt-in".into()),
+    };
+    if four && eight {
+        return Err("conflicting bounded UE profiles".into());
+    }
+    if four || eight {
+        let profile_count = if four { 4 } else { 8 };
+        let approved_ids = [
+            "999701234567890",
+            "999701234567891",
+            "999701234567892",
+            "999701234567893",
+            "999701234567894",
+            "999701234567895",
+            "999701234567896",
+            "999701234567897",
+        ];
+        if sip_signaling
+            || expected != profile_count
             || config.subscriber.dnn != "internet"
             || std::env::var_os("ICELL_IMS_PCSCF_IPV4").is_some()
             || subscribers
                 .iter()
                 .map(|s| s.imsi())
                 .collect::<std::collections::BTreeSet<_>>()
-                != [
-                    "999701234567890",
-                    "999701234567891",
-                    "999701234567892",
-                    "999701234567893",
-                ]
-                .into_iter()
-                .collect()
-            || std::fs::read_to_string("/proc/net/route")?.lines().count() != 1)
-    {
-        return Err("four UE synthetic profile mismatch".into());
+                != approved_ids[..profile_count].iter().copied().collect()
+            || std::fs::read_to_string("/proc/net/route")?.lines().count() != 1
+        {
+            return Err("bounded UE synthetic profile mismatch".into());
+        }
     }
     let k = credential("ICELL_TEST_K")?;
     let opc = credential("ICELL_TEST_OPC")?;
@@ -123,11 +136,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 println!("ICELL_5GC_FOUR_CONFIRMED_OWNERS=4");
             }
+            if eight {
+                if !amf.distinct_confirmed_eight() {
+                    return Err("eight UE committed ownership mismatch".into());
+                }
+                println!("ICELL_5GC_EIGHT_CONFIRMED_OWNERS=8");
+            }
             println!("All {expected} distinct UE sessions concurrently active");
             // Allow the independent source-bound SIP drivers a bounded longer
             // window without changing the standard two-UE echo gate.
             let window = if sip_signaling {
                 45
+            } else if eight {
+                24
             } else if four {
                 16
             } else {
