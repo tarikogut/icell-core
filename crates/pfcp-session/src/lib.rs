@@ -386,4 +386,103 @@ mod tests {
         ));
         assert_eq!(table.len(), 1);
     }
+    #[test]
+    fn sixteen_sessions_fit_exact_sixty_four_non_evicting_history() {
+        let peer = SocketAddrV4::new(cp(), 32123);
+        let mut allow = policy(peer);
+        allow.allowed_ue = (2..=17).map(|last| ip(10, 45, 0, last)).collect();
+        let mut table = SessionTable::new(local(), allow, 16, 64).unwrap();
+        let mut receipts = Vec::new();
+        let mut ids = Vec::new();
+        for i in 0..16u32 {
+            let mut req = establish(i + 1);
+            if let RequestBody::Establish { cp, rules, .. } = &mut req.body {
+                cp.seid = 100 + u64::from(i);
+                rules.pdrs[0].pdi.ue = UeAddress::Source(ip(10, 45, 0, i as u8 + 2));
+                rules.pdrs[0].pdi.fteid = Some(FTeid {
+                    teid: 100 + i,
+                    ipv4: local(),
+                });
+                rules.fars[0].action = Action::Drop;
+            }
+            let wire = req.encode().unwrap();
+            let ack = table.handle(peer, &wire).unwrap();
+            let ResponseBody::Established {
+                cause: Cause::Accepted,
+                up: Some(up),
+                ..
+            } = SessionResponse::decode(&ack).unwrap().body
+            else {
+                panic!("establish denied")
+            };
+            ids.push(up.seid);
+            receipts.push((wire, ack));
+        }
+        assert_eq!(table.len(), 16);
+        for (i, &id) in ids.iter().enumerate() {
+            let req = modify(
+                17 + i as u32,
+                id,
+                vec![Change::UpdateFar(Far {
+                    id: 1,
+                    action: Action::Forward {
+                        destination: Interface::Core,
+                        outer: Some(FTeid {
+                            teid: 200 + i as u32,
+                            ipv4: remote(),
+                        }),
+                    },
+                })],
+            );
+            let wire = req.encode().unwrap();
+            let ack = table.handle(peer, &wire).unwrap();
+            assert!(matches!(
+                SessionResponse::decode(&ack).unwrap().body,
+                ResponseBody::Modified {
+                    cause: Cause::Accepted,
+                    ..
+                }
+            ));
+            receipts.push((wire, ack));
+        }
+        for (i, &id) in ids.iter().enumerate() {
+            let wire = delete(33 + i as u32, id).encode().unwrap();
+            let ack = table.handle(peer, &wire).unwrap();
+            assert!(matches!(
+                SessionResponse::decode(&ack).unwrap().body,
+                ResponseBody::Deleted {
+                    cause: Cause::Accepted,
+                    ..
+                }
+            ));
+            receipts.push((wire, ack));
+        }
+        assert!(table.is_empty());
+        for (wire, ack) in &receipts {
+            assert_eq!(&table.handle(peer, wire).unwrap(), ack);
+        }
+        assert!(table.is_empty());
+        assert_eq!(
+            table.handle(peer, &delete(1, ids[0]).encode().unwrap()),
+            Err(Error::ReplayConflict)
+        );
+        // The extra 16 entries are used only by denied out-of-scope requests;
+        // none can evict the prior accepted receipts or resurrect a session.
+        for seq in 49..=64 {
+            let req = establish(seq);
+            assert!(matches!(
+                response(&mut table, peer, &req).body,
+                ResponseBody::Established {
+                    cause: Cause::Rejected,
+                    ..
+                }
+            ));
+        }
+        assert_eq!(
+            table.handle(peer, &establish(65).encode().unwrap()),
+            Err(Error::Capacity)
+        );
+        assert_eq!(&table.handle(peer, &receipts[0].0).unwrap(), &receipts[0].1);
+        assert!(table.is_empty());
+    }
 }

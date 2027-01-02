@@ -3,9 +3,9 @@
 set -euo pipefail
 umask 077
 count=${ICELL_5GC_UE_COUNT:-2}
-case "$count" in 2|4|8) ;; *) echo 'FAIL unsupported 5GC staged count'; exit 2;; esac
+case "$count" in 2|4|8|16) ;; *) echo 'FAIL unsupported 5GC staged count'; exit 2;; esac
 four_env=(-e ICELL_5GC_UE_COUNT="$count")
-if [[ $count == 4 ]]; then four_env+=(-e ICELL_5GC_FOUR_UE_TEST=1); elif [[ $count == 8 ]]; then four_env+=(-e ICELL_5GC_EIGHT_UE_TEST=1); fi
+if [[ $count == 4 ]]; then four_env+=(-e ICELL_5GC_FOUR_UE_TEST=1); elif [[ $count == 8 ]]; then four_env+=(-e ICELL_5GC_EIGHT_UE_TEST=1); elif [[ $count == 16 ]]; then four_env+=(-e ICELL_5GC_SIXTEEN_UE_TEST=1); fi
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 work=$(mktemp -d "${TMPDIR:-/tmp}/icell-5gc-multi.XXXXXX")
@@ -28,7 +28,7 @@ sed -e "s/__ICELL_TEST_K__/$ICELL_TEST_K/" -e "s/__ICELL_TEST_OPC__/$ICELL_TEST_
 cp "$root/crates/amf/fixtures/ueransim-gnb.yaml" "$work/gnb.yaml"
 cp "$fixture/config.json" "$work/config.json"
 for f in upf dn subscribers smf; do
-    if [[ $count == 4 ]]; then cp "$fixture/$f-four.json" "$work/$f.json"; elif [[ $count == 8 ]]; then cp "$fixture/$f-eight.json" "$work/$f.json"; else cp "$fixture/$f.json" "$work/$f.json"; fi
+    if [[ $count == 4 ]]; then cp "$fixture/$f-four.json" "$work/$f.json"; elif [[ $count == 8 ]]; then cp "$fixture/$f-eight.json" "$work/$f.json"; elif [[ $count == 16 ]]; then cp "$fixture/$f-sixteen.json" "$work/$f.json"; else cp "$fixture/$f.json" "$work/$f.json"; fi
 done
 cp "$root/ci/5gc-multi-runtime.sh" "$work/run.sh"
 od -An -N32 -tx1 /dev/urandom|tr -d ' \n' > "$work/smf.token"
@@ -60,7 +60,9 @@ if [[ -n ${ICELL_5GC_PRIVATE_LOG_DIR:-} ]]; then
     saved=$(mktemp "$dir/5gc-multi-runtime.XXXXXX"); chmod 600 "$saved"; cp "$work/runtime.log" "$saved"
 fi
 # The private raw log is never copied into a CI artifact or printed to stdout.
-if [[ $count == 8 ]]; then
+if [[ $count == 16 ]]; then
+    "$root/ci/gate-5gc-sixteen.sh" "$rc" "$work/runtime.log"
+elif [[ $count == 8 ]]; then
     "$root/ci/gate-5gc-eight.sh" "$rc" "$work/runtime.log"
 elif [[ $count == 4 ]]; then
     "$root/ci/gate-5gc-four.sh" "$rc" "$work/runtime.log"

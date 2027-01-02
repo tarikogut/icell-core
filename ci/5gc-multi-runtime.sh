@@ -3,7 +3,7 @@
 set -eu
 umask 077
 count=${ICELL_5GC_UE_COUNT:-2}
-case "$count" in 2|4|8) ;; *) exit 2;; esac
+case "$count" in 2|4|8|16) ;; *) exit 2;; esac
 pids=""
 cleanup(){ for pid in $pids; do kill "$pid" 2>/dev/null || true; done; for pid in $pids; do wait "$pid" 2>/dev/null || true; done; }
 trap cleanup EXIT
@@ -91,7 +91,7 @@ rc=0; wait "$amf" || rc=$?
 # persistent SMF/UPF/DN must still be alive to prove final counters, not exit.
 roles_ok=1; for pid in "$smf" "$upf" "$dn"; do kill -0 "$pid" 2>/dev/null || roles_ok=0; done
 [ -z "$(ip -4 route show default)" ] && [ -z "$(ip -6 route show default)" ] && [ -z "$(ip -4 route show 192.0.2.5/32)" ] && echo 'ICELL_5GC_ROUTE_CLEAN=1' || pingrc=1
-if [ "$count" = 2 ]; then echo "Both pings exit: $pingrc, multi-AMF exit: $rc"; elif [ "$count" = 4 ]; then echo "Four pings exit: $pingrc, multi-AMF exit: $rc"; else echo "Eight pings exit: $pingrc, multi-AMF exit: $rc"; fi
+if [ "$count" = 2 ]; then echo "Both pings exit: $pingrc, multi-AMF exit: $rc"; elif [ "$count" = 4 ]; then echo "Four pings exit: $pingrc, multi-AMF exit: $rc"; elif [ "$count" = 8 ]; then echo "Eight pings exit: $pingrc, multi-AMF exit: $rc"; else echo "Sixteen pings exit: $pingrc, multi-AMF exit: $rc"; fi
 echo "ICELL_5GC_ROLES_ALIVE=$roles_ok"
 # These sections are captured into a private host file, never echoed as artifact.
 for component in amf smf gnb ue upf dn; do

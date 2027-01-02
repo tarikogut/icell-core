@@ -60,11 +60,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Err(std::env::VarError::NotPresent) => false,
         _ => return Err("invalid eight UE opt-in".into()),
     };
-    if four && eight {
+    let sixteen = match std::env::var("ICELL_5GC_SIXTEEN_UE_TEST") {
+        Ok(v) if v == "1" => true,
+        Err(std::env::VarError::NotPresent) => false,
+        _ => return Err("invalid sixteen UE opt-in".into()),
+    };
+    if [four, eight, sixteen]
+        .into_iter()
+        .filter(|flag| *flag)
+        .count()
+        > 1
+    {
         return Err("conflicting bounded UE profiles".into());
     }
-    if four || eight {
-        let profile_count = if four { 4 } else { 8 };
+    if four || eight || sixteen {
+        let profile_count = if four {
+            4
+        } else if eight {
+            8
+        } else {
+            16
+        };
         let approved_ids = [
             "999701234567890",
             "999701234567891",
@@ -74,6 +90,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "999701234567895",
             "999701234567896",
             "999701234567897",
+            "999701234567898",
+            "999701234567899",
+            "999701234567900",
+            "999701234567901",
+            "999701234567902",
+            "999701234567903",
+            "999701234567904",
+            "999701234567905",
         ];
         if sip_signaling
             || expected != profile_count
@@ -142,11 +166,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 println!("ICELL_5GC_EIGHT_CONFIRMED_OWNERS=8");
             }
+            if sixteen {
+                if !amf.distinct_confirmed_sixteen() {
+                    return Err("sixteen UE committed ownership mismatch".into());
+                }
+                println!("ICELL_5GC_SIXTEEN_CONFIRMED_OWNERS=16");
+            }
             println!("All {expected} distinct UE sessions concurrently active");
             // Allow the independent source-bound SIP drivers a bounded longer
             // window without changing the standard two-UE echo gate.
             let window = if sip_signaling {
                 45
+            } else if sixteen {
+                40
             } else if eight {
                 24
             } else if four {

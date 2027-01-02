@@ -219,6 +219,9 @@ impl RemoteAmf {
     pub fn distinct_confirmed_eight(&self) -> bool {
         self.distinct_confirmed(8)
     }
+    pub fn distinct_confirmed_sixteen(&self) -> bool {
+        self.distinct_confirmed(16)
+    }
     fn distinct_confirmed(&self, expected: u8) -> bool {
         let owners = self.contexts.values().filter_map(|ue| {
             let (lease, ran) = ue.active.as_ref()?;
@@ -603,7 +606,7 @@ fn distinct_scale<'a>(
     owners: impl Iterator<Item = (u64, u32, &'a str, &'a Lease, RanPeer)>,
     expected: u8,
 ) -> bool {
-    if !matches!(expected, 4 | 8) {
+    if !matches!(expected, 4 | 8 | 16) {
         return false;
     }
     let (mut amf, mut ran_ids, mut supis, mut leases, mut paas, mut up, mut down) = (
@@ -652,7 +655,7 @@ mod scale_tests {
                 (
                     Lease {
                         id: i + 1,
-                        imsi: format!("99970123456789{i}"),
+                        imsi: (999701234567890u64 + i).to_string(),
                         psi: 1,
                         ue_ipv4: Ipv4Addr::new(10, 45, 0, i as u8 + 2),
                         gateway: Ipv4Addr::new(10, 45, 0, 1),
@@ -721,6 +724,25 @@ mod scale_tests {
                 _ => v[7].1.ip = Ipv4Addr::new(127, 0, 0, 4),
             }
             assert!(!proof_n(&v, 8));
+        }
+    }
+    #[test]
+    fn sixteen_confirmed_is_exact_upper_profile_without_twenty() {
+        let v = owners_n(16);
+        assert!(proof_n(&v, 16));
+        assert!(!proof_n(&v[..15], 16));
+        assert!(!proof_n(&owners_n(20), 20));
+        for field in 0..6 {
+            let mut v = owners_n(16);
+            match field {
+                0 => v[15].0.imsi = v[0].0.imsi.clone(),
+                1 => v[15].0.id = v[0].0.id,
+                2 => v[15].0.ue_ipv4 = v[0].0.ue_ipv4,
+                3 => v[15].0.upf_teid = v[0].0.upf_teid,
+                4 => v[15].1.teid = v[0].1.teid,
+                _ => v[15].0.ue_ipv4 = Ipv4Addr::new(10, 45, 0, 18),
+            }
+            assert!(!proof_n(&v, 16));
         }
     }
 }
