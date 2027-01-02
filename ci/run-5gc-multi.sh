@@ -2,6 +2,10 @@
 # Build (or use explicitly staged Linux binaries) then run only in Docker network none.
 set -euo pipefail
 umask 077
+count=${ICELL_5GC_UE_COUNT:-2}
+case "$count" in 2|4) ;; *) echo 'FAIL unsupported 5GC staged count'; exit 2;; esac
+four_env=()
+if [[ $count == 4 ]]; then four_env=(-e ICELL_5GC_FOUR_UE_TEST=1); fi
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 work=$(mktemp -d "${TMPDIR:-/tmp}/icell-5gc-multi.XXXXXX")
@@ -22,7 +26,10 @@ mkdir "$work/bin"
 fixture="$root/crates/amf-multi/fixtures"
 sed -e "s/__ICELL_TEST_K__/$ICELL_TEST_K/" -e "s/__ICELL_TEST_OPC__/$ICELL_TEST_OPC/" "$root/crates/amf/fixtures/ueransim-ue.template.yaml" > "$work/ue.yaml"
 cp "$root/crates/amf/fixtures/ueransim-gnb.yaml" "$work/gnb.yaml"
-for f in config upf dn subscribers smf; do cp "$fixture/$f.json" "$work/$f.json"; done
+cp "$fixture/config.json" "$work/config.json"
+for f in upf dn subscribers smf; do
+    if [[ $count == 4 ]]; then cp "$fixture/$f-four.json" "$work/$f.json"; else cp "$fixture/$f.json" "$work/$f.json"; fi
+done
 cp "$root/ci/5gc-multi-runtime.sh" "$work/run.sh"
 od -An -N32 -tx1 /dev/urandom|tr -d ' \n' > "$work/smf.token"
 # Token parser takes exactly 64 hex digits. No generated values are emitted.
@@ -42,7 +49,7 @@ for exe in icell-amf-multi-remote icell-smf-service icell-upf icell-dn-echo; do
 done
 # No host network, published ports, external routes, RF, host devices except TUN.
 rc=0
-docker run --rm --name "icell-5gc-$run_id" --label "icell.5gc-run=$run_id" --pull never --network none --cap-drop ALL --cap-add NET_ADMIN --cap-add NET_RAW --cap-add DAC_OVERRIDE --security-opt no-new-privileges --device /dev/net/tun -v "$work:/test:ro" -e ICELL_INTEGRATION_TEST=1 -e ICELL_MULTI_SUBSCRIBERS_FILE=/test/subscribers.json -e ICELL_SMF_ADDR=127.0.0.1:7782 -e ICELL_SMF_TOKEN_FILE=/test/smf.token -e ICELL_TEST_K -e ICELL_TEST_OPC -e ICELL_TEST_SQN --entrypoint sh "$image_id" -c 'timeout 120 sh /test/run.sh' > "$work/runtime.log" 2>&1 || rc=$?
+docker run --rm --name "icell-5gc-$run_id" --label "icell.5gc-run=$run_id" --pull never --network none --cap-drop ALL --cap-add NET_ADMIN --cap-add NET_RAW --cap-add DAC_OVERRIDE --security-opt no-new-privileges --device /dev/net/tun -v "$work:/test:ro" -e ICELL_INTEGRATION_TEST=1 -e ICELL_5GC_UE_COUNT="$count" "${four_env[@]}" -e ICELL_MULTI_SUBSCRIBERS_FILE=/test/subscribers.json -e ICELL_SMF_ADDR=127.0.0.1:7782 -e ICELL_SMF_TOKEN_FILE=/test/smf.token -e ICELL_TEST_K -e ICELL_TEST_OPC -e ICELL_TEST_SQN --entrypoint sh "$image_id" -c 'timeout 120 sh /test/run.sh' > "$work/runtime.log" 2>&1 || rc=$?
 # Optional explicit private diagnostic directory for authorized local work.
 # CI never sets it. No raw log is printed to stdout or uploaded.
 if [[ -n ${ICELL_5GC_PRIVATE_LOG_DIR:-} ]]; then
@@ -53,4 +60,8 @@ if [[ -n ${ICELL_5GC_PRIVATE_LOG_DIR:-} ]]; then
     saved=$(mktemp "$dir/5gc-multi-runtime.XXXXXX"); chmod 600 "$saved"; cp "$work/runtime.log" "$saved"
 fi
 # The private raw log is never copied into a CI artifact or printed to stdout.
-"$root/ci/gate-5gc-multi.sh" "$rc" "$work/runtime.log"
+if [[ $count == 4 ]]; then
+    "$root/ci/gate-5gc-four.sh" "$rc" "$work/runtime.log"
+else
+    "$root/ci/gate-5gc-multi.sh" "$rc" "$work/runtime.log"
+fi

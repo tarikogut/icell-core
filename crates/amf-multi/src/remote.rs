@@ -16,7 +16,7 @@ use ran_codec::{
     ng::{LabProfile, NgSetupResponseConfig},
 };
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     net::Ipv4Addr,
 };
 use zeroize::Zeroize;
@@ -79,7 +79,7 @@ struct Ue {
     context_requested: bool,
     context_established: bool,
     pending: Option<Lease>,
-    active: Option<Lease>,
+    active: Option<(Lease, RanPeer)>,
 }
 pub struct RemoteAmf {
     profile: LabProfile,
@@ -210,6 +210,16 @@ impl RemoteAmf {
             .values()
             .filter(|ue| ue.active.is_some())
             .count()
+    }
+    /// Verify independently confirmed owner and tunnel identities, not simply
+    /// the number of populated slots. The returned proof contains no IDs.
+    pub fn distinct_confirmed_four(&self) -> bool {
+        let owners = self.contexts.values().filter_map(|ue| {
+            let (lease, ran) = ue.active.as_ref()?;
+            let supi = ue.controller.registered_supi()?;
+            Some((ue.amf, ue.ran, supi.imsi(), lease, *ran))
+        });
+        distinct_four(owners)
     }
     pub fn registered_count(&self) -> usize {
         self.contexts
@@ -514,7 +524,7 @@ impl RemoteAmf {
                     let _ = self.smf.release(lease);
                     return Err(e.into());
                 }
-                ue.active = Some(lease);
+                ue.active = Some((lease, ran));
                 Ok(out(ue, vec![], Status::SessionActive))
             }
             _ => Err(Error::State),
@@ -528,7 +538,7 @@ impl RemoteAmf {
                     result = Err(e.into());
                 }
             }
-            if let Some(lease) = ue.active.take() {
+            if let Some((lease, _)) = ue.active.take() {
                 if let Err(e) = self.smf.release(lease) {
                     result = Err(e.into());
                 }
@@ -581,4 +591,94 @@ fn downlink(ue: &Ue, nas: Vec<u8>, status: Status) -> Result<Output> {
         })?,
         status,
     ))
+}
+
+fn distinct_four<'a>(
+    owners: impl Iterator<Item = (u64, u32, &'a str, &'a Lease, RanPeer)>,
+) -> bool {
+    let (mut amf, mut ran_ids, mut supis, mut leases, mut paas, mut up, mut down) = (
+        BTreeSet::new(),
+        BTreeSet::new(),
+        BTreeSet::new(),
+        BTreeSet::new(),
+        BTreeSet::new(),
+        BTreeSet::new(),
+        BTreeSet::new(),
+    );
+    let mut count = 0;
+    for (a, r, supi, lease, ran) in owners {
+        count += 1;
+        if a == 0
+            || lease.id == 0
+            || lease.imsi != supi
+            || lease.psi != 1
+            || lease.upf_teid == 0
+            || ran.teid == 0
+            || ran.ip != Ipv4Addr::new(127, 0, 0, 3)
+            || !amf.insert(a)
+            || !ran_ids.insert(r)
+            || !supis.insert(supi)
+            || !leases.insert(lease.id)
+            || !paas.insert(lease.ue_ipv4)
+            || !up.insert(lease.upf_teid)
+            || !down.insert(ran.teid)
+        {
+            return false;
+        }
+    }
+    count == 4 && paas == (2..=5).map(|last| Ipv4Addr::new(10, 45, 0, last)).collect()
+}
+
+#[cfg(test)]
+mod scale_tests {
+    use super::*;
+    fn owners() -> Vec<(Lease, RanPeer)> {
+        (0..4)
+            .map(|i| {
+                (
+                    Lease {
+                        id: i + 1,
+                        imsi: format!("99970123456789{i}"),
+                        psi: 1,
+                        ue_ipv4: Ipv4Addr::new(10, 45, 0, i as u8 + 2),
+                        gateway: Ipv4Addr::new(10, 45, 0, 1),
+                        upf_teid: i as u32 + 1,
+                        qfi: 9,
+                        five_qi: 9,
+                    },
+                    RanPeer {
+                        ip: Ipv4Addr::new(127, 0, 0, 3),
+                        teid: i as u32 + 10,
+                    },
+                )
+            })
+            .collect()
+    }
+    fn proof(v: &[(Lease, RanPeer)]) -> bool {
+        distinct_four(
+            v.iter()
+                .enumerate()
+                .map(|(i, (l, r))| (i as u64 + 1, i as u32, l.imsi.as_str(), l, *r)),
+        )
+    }
+    #[test]
+    fn four_confirmed_tunnel_identities_are_distinct() {
+        assert!(proof(&owners()));
+    }
+    #[test]
+    fn missing_and_duplicate_owner_lease_ip_and_tunnel_are_denied() {
+        assert!(!proof(&owners()[..3]));
+        for field in 0..6 {
+            let mut v = owners();
+            match field {
+                0 => v[3].0.imsi = v[0].0.imsi.clone(),
+                1 => v[3].0.id = v[0].0.id,
+                2 => v[3].0.ue_ipv4 = v[0].0.ue_ipv4,
+                3 => v[3].0.upf_teid = v[0].0.upf_teid,
+                4 => v[3].1.teid = v[0].1.teid,
+                _ => v[3].0.ue_ipv4 = Ipv4Addr::new(10, 45, 0, 6),
+            }
+            assert!(!proof(&v));
+        }
+    }
 }

@@ -50,6 +50,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         return Err("private SIP signaling scope mismatch".into());
     }
+    let four = match std::env::var("ICELL_5GC_FOUR_UE_TEST") {
+        Ok(v) if v == "1" => true,
+        Err(std::env::VarError::NotPresent) => false,
+        _ => return Err("invalid four UE opt-in".into()),
+    };
+    if four
+        && (sip_signaling
+            || expected != 4
+            || config.subscriber.dnn != "internet"
+            || std::env::var_os("ICELL_IMS_PCSCF_IPV4").is_some()
+            || subscribers
+                .iter()
+                .map(|s| s.imsi())
+                .collect::<std::collections::BTreeSet<_>>()
+                != [
+                    "999701234567890",
+                    "999701234567891",
+                    "999701234567892",
+                    "999701234567893",
+                ]
+                .into_iter()
+                .collect()
+            || std::fs::read_to_string("/proc/net/route")?.lines().count() != 1)
+    {
+        return Err("four UE synthetic profile mismatch".into());
+    }
     let k = credential("ICELL_TEST_K")?;
     let opc = credential("ICELL_TEST_OPC")?;
     let sqn = std::env::var("ICELL_TEST_SQN")?.parse::<u64>()?;
@@ -91,10 +117,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             amf.active_count()
         );
         if amf.active_count() == expected {
+            if four {
+                if !amf.distinct_confirmed_four() {
+                    return Err("four UE committed ownership mismatch".into());
+                }
+                println!("ICELL_5GC_FOUR_CONFIRMED_OWNERS=4");
+            }
             println!("All {expected} distinct UE sessions concurrently active");
             // Allow the independent source-bound SIP drivers a bounded longer
             // window without changing the standard two-UE echo gate.
-            let window = if sip_signaling { 45 } else { 8 };
+            let window = if sip_signaling {
+                45
+            } else if four {
+                16
+            } else {
+                8
+            };
             for _ in 0..window {
                 amf.heartbeat()?;
                 std::thread::sleep(Duration::from_secs(1));
