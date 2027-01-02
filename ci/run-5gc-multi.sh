@@ -4,8 +4,8 @@ set -euo pipefail
 umask 077
 count=${ICELL_5GC_UE_COUNT:-2}
 case "$count" in 2|4) ;; *) echo 'FAIL unsupported 5GC staged count'; exit 2;; esac
-four_env=()
-if [[ $count == 4 ]]; then four_env=(-e ICELL_5GC_FOUR_UE_TEST=1); fi
+four_env=(-e ICELL_5GC_UE_COUNT="$count")
+if [[ $count == 4 ]]; then four_env+=(-e ICELL_5GC_FOUR_UE_TEST=1); fi
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 work=$(mktemp -d "${TMPDIR:-/tmp}/icell-5gc-multi.XXXXXX")
@@ -49,7 +49,7 @@ for exe in icell-amf-multi-remote icell-smf-service icell-upf icell-dn-echo; do
 done
 # No host network, published ports, external routes, RF, host devices except TUN.
 rc=0
-docker run --rm --name "icell-5gc-$run_id" --label "icell.5gc-run=$run_id" --pull never --network none --cap-drop ALL --cap-add NET_ADMIN --cap-add NET_RAW --cap-add DAC_OVERRIDE --security-opt no-new-privileges --device /dev/net/tun -v "$work:/test:ro" -e ICELL_INTEGRATION_TEST=1 -e ICELL_5GC_UE_COUNT="$count" "${four_env[@]}" -e ICELL_MULTI_SUBSCRIBERS_FILE=/test/subscribers.json -e ICELL_SMF_ADDR=127.0.0.1:7782 -e ICELL_SMF_TOKEN_FILE=/test/smf.token -e ICELL_TEST_K -e ICELL_TEST_OPC -e ICELL_TEST_SQN --entrypoint sh "$image_id" -c 'timeout 120 sh /test/run.sh' > "$work/runtime.log" 2>&1 || rc=$?
+docker run --rm --name "icell-5gc-$run_id" --label "icell.5gc-run=$run_id" --pull never --network none --cap-drop ALL --cap-add NET_ADMIN --cap-add NET_RAW --cap-add DAC_OVERRIDE --security-opt no-new-privileges --device /dev/net/tun -v "$work:/test:ro" -e ICELL_INTEGRATION_TEST=1 "${four_env[@]}" -e ICELL_MULTI_SUBSCRIBERS_FILE=/test/subscribers.json -e ICELL_SMF_ADDR=127.0.0.1:7782 -e ICELL_SMF_TOKEN_FILE=/test/smf.token -e ICELL_TEST_K -e ICELL_TEST_OPC -e ICELL_TEST_SQN --entrypoint sh "$image_id" -c 'timeout 120 sh /test/run.sh' > "$work/runtime.log" 2>&1 || rc=$?
 # Optional explicit private diagnostic directory for authorized local work.
 # CI never sets it. No raw log is printed to stdout or uploaded.
 if [[ -n ${ICELL_5GC_PRIVATE_LOG_DIR:-} ]]; then
