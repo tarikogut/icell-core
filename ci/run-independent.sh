@@ -47,6 +47,19 @@ case "$kind" in
   timeout 1200 sh crates/amf/run-ueransim.sh >"$work/runtime.log" 2>&1 || rc=$?
   ci/gate-evidence.sh 5g "$rc" "$work/runtime.log"
   ;;
+5g-multi)
+  echo "Independent UERANSIM e22e057c6c460ccc5df0d8604b53f1e2dc0890c2 two UE / separate AMF SMF UPF"
+  image=icell-ci-ueransim:e22e057
+  revision=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image" 2>/dev/null || true)
+  if [[ $revision != e22e057c6c460ccc5df0d8604b53f1e2dc0890c2 ]]; then
+    docker build -f ci/Dockerfile.ueransim -t "$image" ci >"$work/build.log" 2>&1 || { echo "FAIL pinned UERANSIM image build"; exit 1; }
+  fi
+  test -c /dev/net/tun || { echo "FAIL TUN device unavailable"; exit 1; }
+  export ICELL_UE_IMAGE="$image"
+  export ICELL_UE_EXPECTED_IMAGE_ID=$(docker image inspect --format '{{.Id}}' "$image")
+  unset ICELL_5GC_BIN_DIR ICELL_5GC_PRIVATE_LOG_DIR
+  timeout 1200 ci/run-5gc-multi.sh
+  ;;
 lte)
   echo "Independent srsRAN 4G eea87b1d893ae58e0b08bc381730c502024ae71f (ZMQ only)"
   docker build -f ci/Dockerfile.srsran -t icell-ci-srsran:eea87b1 ci >"$work/build.log" 2>&1 || { echo "FAIL pinned srsRAN image build"; exit 1; }
@@ -60,5 +73,5 @@ lte)
   timeout 600 bash crates/mme/fixtures/run-srsran-full.sh >"$work/runtime.log" 2>&1 || rc=$?
   ci/gate-evidence.sh lte "$rc" "$work/runtime.log"
   ;;
-*) echo "usage: ci/run-independent.sh {5g|lte}"; exit 2;;
+*) echo "usage: ci/run-independent.sh {5g|5g-multi|lte}"; exit 2;;
 esac

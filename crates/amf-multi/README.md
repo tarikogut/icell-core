@@ -36,3 +36,7 @@ This is not a production multi-gNB service. The multi-UE integration executable 
 Actual 2026-12-31 05:40 UTC proof: independent two UERANSIM UEs registered and had simultaneous PSI1 PDU sessions, TUN addresses 10.45.0.2 and 10.45.0.3. Both reached distinct isolated documentation IP 192.0.2.5 through independent UPF and DN; 1/1 each, zero loss, 6.050 and 4.274 ms RTT, UPF N3 uplink2/downlink2. Independent SMF session count 1→2→1→0, UPF PFCP count 2→0, accepted22/rejected0 N4, association release and both runner/AMF exits0. Log: `fixtures/verified-independent-smf-two-ue.log`. See `crates/smf-service` for independent restart cleanup test. The earlier in-process SMF runner remains unchanged.
 
 Repeat verification after epoch-coded SMF restart lease/TEID hardening passed at 05:42 UTC: both TUN pings 1/1, 0% loss, RTTs 5.721 and 3.196 ms; both independent UE registrations and PDU sessions succeeded, both PFCP sessions deleted and association released, runner exit0. The archived `verified-independent-smf-two-ue.log` contains this latest repeat. Independent SMF restart test verifies stale TEIDs/leases remain rejected after recreation, not merely while no session exists.
+
+### Automated independent 5GC two-UE gate
+
+See [separate AMF/SMF/UPF software gate](../../docs/5gc-independent-gate.md): `ci/run-independent.sh 5g-multi` adds exact per-UE, N2/N3/N4, independent data and cleanup evidence to the existing automated job.

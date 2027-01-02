@@ -81,9 +81,9 @@ jobs:
           if-no-files-found: ignore
 
   ueransim:
-    name: Independent 5G registration, session, N3
+    name: Independent 5G registration, session, N3 and multi-UE N4 lifecycle
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node 24)
       - name: Linux simulation prerequisites
@@ -96,12 +96,20 @@ jobs:
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/icell-evidence"
           ci/run-independent.sh 5g | tee "$RUNNER_TEMP/icell-evidence/ueransim.txt"
+      - name: Independent two UEs and separate AMF SMF UPF gate
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/icell-evidence"
+          ci/run-independent.sh 5g-multi | tee "$RUNNER_TEMP/icell-evidence/ueransim-multi.txt"
       - name: Upload allowlisted proof only
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node 24)
         with:
           name: independent-ueransim
-          path: ${{ runner.temp }}/icell-evidence/ueransim.txt
+          path: |
+            ${{ runner.temp }}/icell-evidence/ueransim.txt
+            ${{ runner.temp }}/icell-evidence/ueransim-multi.txt
           if-no-files-found: ignore
 
   srsran:

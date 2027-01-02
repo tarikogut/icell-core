@@ -20,3 +20,5 @@ if ci/gate-evidence.sh lte 3 "$lte_fixture" >"$work/fail.txt"; then echo "gate a
 grep -v 'Independent LTE Attach Complete and GTP-U data proved' "$lte_fixture" >"$work/lte-missing.txt"
 if ci/gate-evidence.sh lte 0 "$work/lte-missing.txt" >"$work/fail.txt"; then echo "gate accepted missing LTE final proof"; exit 1; fi
 echo "PASS evidence parser positive/negative/sanitization tests (not a fresh protocol run)"
+
+ci/self-test-5gc-multi-evidence.sh
