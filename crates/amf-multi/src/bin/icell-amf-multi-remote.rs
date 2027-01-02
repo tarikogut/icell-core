@@ -34,6 +34,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(|s| Supi::from_imsi(s).map_err(|_| "invalid synthetic IMSI"))
         .collect::<Result<Vec<_>, _>>()?;
     let expected = subscribers.len();
+    let sip_signaling = match std::env::var("ICELL_5GC_SIP_SIGNALING_TEST") {
+        Ok(v) if v == "1" => true,
+        Ok(_) => return Err("invalid private SIP signaling opt-in".into()),
+        Err(std::env::VarError::NotPresent) => false,
+        Err(_) => return Err("invalid private SIP signaling opt-in".into()),
+    };
+    // Fixed two-UE integration only; this is not an IMS or general 5GC
+    // service flag. Keep the established existing Internet fixture unchanged.
+    if sip_signaling
+        && (expected != 2
+            || config.subscriber.dnn != "ims"
+            || std::env::var("ICELL_IMS_PCSCF_IPV4").as_deref() != Ok("10.45.1.1")
+            || std::fs::read_to_string("/proc/net/route")?.lines().count() != 1)
+    {
+        return Err("private SIP signaling scope mismatch".into());
+    }
     let k = credential("ICELL_TEST_K")?;
     let opc = credential("ICELL_TEST_OPC")?;
     let sqn = std::env::var("ICELL_TEST_SQN")?.parse::<u64>()?;
@@ -76,7 +92,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
         if amf.active_count() == expected {
             println!("All {expected} distinct UE sessions concurrently active");
-            for _ in 0..8 {
+            // Allow the independent source-bound SIP drivers a bounded longer
+            // window without changing the standard two-UE echo gate.
+            let window = if sip_signaling { 45 } else { 8 };
+            for _ in 0..window {
                 amf.heartbeat()?;
                 std::thread::sleep(Duration::from_secs(1));
             }

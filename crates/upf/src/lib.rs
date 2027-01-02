@@ -5,7 +5,7 @@ pub mod association;
 pub mod client;
 mod local_usage;
 use association::{Association, Body};
-use icell_gtpu::{Direction, Extension, Kind, Packet, PDU_SESSION_CONTAINER};
+use icell_gtpu::{Direction, Extension, Kind, PDU_SESSION_CONTAINER, Packet};
 use icell_pfcp::{Header, Heartbeat, HeartbeatKind};
 use icell_pfcp_session as pfcp;
 pub use local_usage::{Limits, Usage};
@@ -91,6 +91,7 @@ pub struct Daemon {
     setup_cache: Option<(Vec<u8>, Vec<u8>)>,
     counters: Counters,
     meters: BTreeMap<Ipv4Addr, Meter>,
+    sip_signaling_only: bool,
 }
 fn is_local(a: SocketAddrV4) -> bool {
     a.ip().is_loopback() && a.port() != 0
@@ -106,6 +107,24 @@ fn addr(socket: &UdpSocket) -> Result<SocketAddrV4, Error> {
 }
 impl Daemon {
     pub fn bind(cfg: Config) -> Result<Self, Error> {
+        Self::bind_profile(cfg, false)
+    }
+    /// Explicit private synthetic IMS signaling profile. No live addresses,
+    /// media path or arbitrary destinations/ports. Separate IMS DN peer parses SIP.
+    pub fn bind_private_sip_signaling(cfg: Config) -> Result<Self, Error> {
+        if !cfg!(target_os = "linux")
+            || std::fs::read_to_string("/proc/net/route")
+                .map_err(|_| Error::Unauthorized)?
+                .lines()
+                .count()
+                != 1
+            || !sip_scope(&cfg)
+        {
+            return Err(Error::Unauthorized);
+        }
+        Self::bind_profile(cfg, true)
+    }
+    fn bind_profile(cfg: Config, sip_signaling_only: bool) -> Result<Self, Error> {
         if !cfg.n4_bind.ip().is_loopback()
             || !cfg.n3_bind.ip().is_loopback()
             || !cfg.dn_bind.ip().is_loopback()
@@ -157,6 +176,7 @@ impl Daemon {
             setup_cache: None,
             counters: Counters::default(),
             meters,
+            sip_signaling_only,
         })
     }
     fn table(
@@ -355,6 +375,9 @@ impl Daemon {
             return Err(Error::Unauthorized);
         }
         let (src, dst) = ipv4(p.payload)?;
+        if self.sip_signaling_only {
+            validate_private_sip(p.payload, true)?;
+        }
         if dst != self.cfg.dn_ipv4 {
             return Err(Error::Unauthorized);
         }
@@ -391,6 +414,9 @@ impl Daemon {
             return Err(Error::Unauthorized);
         }
         let (src, dst) = ipv4(inner)?;
+        if self.sip_signaling_only {
+            validate_private_sip(inner, false)?;
+        }
         if src != self.cfg.dn_ipv4 {
             return Err(Error::Unauthorized);
         }
@@ -539,4 +565,157 @@ fn ipv4(bytes: &[u8]) -> Result<(Ipv4Addr, Ipv4Addr), Error> {
         Ipv4Addr::new(bytes[12], bytes[13], bytes[14], bytes[15]),
         Ipv4Addr::new(bytes[16], bytes[17], bytes[18], bytes[19]),
     ))
+}
+
+const SIP_UE_A: Ipv4Addr = Ipv4Addr::new(10, 45, 0, 2);
+const SIP_UE_B: Ipv4Addr = Ipv4Addr::new(10, 45, 0, 3);
+const SIP_PCSCF: Ipv4Addr = Ipv4Addr::new(10, 45, 1, 1);
+fn sip_scope(c: &Config) -> bool {
+    c.n4_bind == SocketAddrV4::new(Ipv4Addr::new(127, 0, 0, 2), 8805)
+        && c.cp_peer == SocketAddrV4::new(Ipv4Addr::LOCALHOST, 8805)
+        && c.n3_bind == SocketAddrV4::new(Ipv4Addr::new(127, 0, 0, 2), 2152)
+        && c.ran_peer == SocketAddrV4::new(Ipv4Addr::new(127, 0, 0, 3), 2152)
+        && c.dn_bind == SocketAddrV4::new(Ipv4Addr::new(127, 0, 0, 4), 9890)
+        && c.dn_peer == SocketAddrV4::new(Ipv4Addr::new(127, 0, 0, 5), 9890)
+        && c.dn_ipv4 == SIP_PCSCF
+        && c.allowed_ue.len() == 2
+        && c.allowed_ue.contains(&SIP_UE_A)
+        && c.allowed_ue.contains(&SIP_UE_B)
+        && c.max_sessions == 2
+        && c.max_transactions == 64
+        && c.local_limits.is_empty()
+}
+/// Strict IPv4 UDP signaling-only packet profile (RFC 768 checksum over
+/// IPv4 pseudoheader). Existing N3/4 PDR, TEID, QFI and peer checks still apply.
+fn validate_private_sip(bytes: &[u8], uplink: bool) -> Result<(), Error> {
+    let (src, dst) = ipv4(bytes)?;
+    let valid = if uplink {
+        [SIP_UE_A, SIP_UE_B].contains(&src) && dst == SIP_PCSCF
+    } else {
+        src == SIP_PCSCF && [SIP_UE_A, SIP_UE_B].contains(&dst)
+    };
+    if !valid || bytes.len() < 29 || bytes[9] != 17 {
+        return Err(Error::Unauthorized);
+    }
+    let udp = &bytes[20..];
+    let port = 5060u16.to_be_bytes();
+    if udp[..2] != port
+        || udp[2..4] != port
+        || usize::from(u16::from_be_bytes([udp[4], udp[5]])) != udp.len()
+        || udp[6..8] == [0, 0]
+    {
+        return Err(Error::Unauthorized);
+    }
+    let mut sum = 0u32;
+    for chunk in bytes[12..20].chunks_exact(2) {
+        sum += u32::from(u16::from_be_bytes([chunk[0], chunk[1]]));
+    }
+    sum += 17 + udp.len() as u32;
+    for chunk in udp.chunks(2) {
+        sum += u32::from(u16::from_be_bytes([chunk[0], *chunk.get(1).unwrap_or(&0)]));
+    }
+    while sum >> 16 != 0 {
+        sum = (sum & 65535) + (sum >> 16);
+    }
+    if sum != 65535 {
+        return Err(Error::MalformedIp);
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod private_sip_tests {
+    use super::*;
+    fn checksum(bytes: &[u8]) -> u16 {
+        let mut sum: u32 = bytes
+            .chunks(2)
+            .map(|b| u32::from(u16::from_be_bytes([b[0], *b.get(1).unwrap_or(&0)])))
+            .sum();
+        while sum >> 16 != 0 {
+            sum = (sum & 65535) + (sum >> 16);
+        }
+        !(sum as u16)
+    }
+    fn packet(src: Ipv4Addr, dst: Ipv4Addr, sp: u16, dp: u16, body: &[u8]) -> Vec<u8> {
+        let mut p = vec![0; 28 + body.len()];
+        p[0] = 0x45;
+        let len = p.len() as u16;
+        p[2..4].copy_from_slice(&len.to_be_bytes());
+        p[6] = 0x40;
+        p[8] = 64;
+        p[9] = 17;
+        p[12..16].copy_from_slice(&src.octets());
+        p[16..20].copy_from_slice(&dst.octets());
+        p[20..22].copy_from_slice(&sp.to_be_bytes());
+        p[22..24].copy_from_slice(&dp.to_be_bytes());
+        let ul = (8 + body.len()) as u16;
+        p[24..26].copy_from_slice(&ul.to_be_bytes());
+        p[28..].copy_from_slice(body);
+        let mut pseudo = Vec::from(&p[12..20]);
+        pseudo.extend([0, 17]);
+        pseudo.extend(ul.to_be_bytes());
+        pseudo.extend(&p[20..]);
+        let c = checksum(&pseudo);
+        p[26..28].copy_from_slice(&(if c == 0 { 65535 } else { c }).to_be_bytes());
+        let c = checksum(&p[..20]);
+        p[10..12].copy_from_slice(&c.to_be_bytes());
+        p
+    }
+    #[test]
+    fn exact_private_sip_ipv4_udp_both_directions_and_denials() {
+        let body = b"REGISTER sip:synthetic.invalid SIP/2.0\r\n\r\n";
+        for ue in [SIP_UE_A, SIP_UE_B] {
+            let up = packet(ue, SIP_PCSCF, 5060, 5060, body);
+            let down = packet(SIP_PCSCF, ue, 5060, 5060, b"SIP/2.0 200 OK\r\n\r\n");
+            assert!(validate_private_sip(&up, true).is_ok());
+            assert!(validate_private_sip(&down, false).is_ok());
+            assert!(validate_private_sip(&up, false).is_err());
+            assert!(validate_private_sip(&down, true).is_err());
+            let mut bad = up.clone();
+            bad[26] = 0;
+            bad[27] = 0;
+            assert!(validate_private_sip(&bad, true).is_err());
+            let mut bad = up.clone();
+            *bad.last_mut().unwrap() ^= 1;
+            assert!(validate_private_sip(&bad, true).is_err());
+            let mut bad = up.clone();
+            bad[25] ^= 1;
+            assert!(validate_private_sip(&bad, true).is_err());
+            assert!(
+                validate_private_sip(&packet(ue, SIP_PCSCF, 17000, 17000, body), true).is_err()
+            );
+            assert!(validate_private_sip(&packet(ue, SIP_PCSCF, 6000, 5060, body), true).is_err());
+            assert!(
+                validate_private_sip(
+                    &packet(ue, Ipv4Addr::new(192, 0, 2, 5), 5060, 5060, body),
+                    true
+                )
+                .is_err()
+            );
+        }
+        assert!(
+            validate_private_sip(
+                &packet(Ipv4Addr::new(10, 45, 0, 4), SIP_PCSCF, 5060, 5060, body),
+                true
+            )
+            .is_err()
+        );
+    }
+    #[test]
+    fn scope_exact_and_no_public_or_media_adapter() {
+        let base = include_str!("../../amf-multi/fixtures/upf-sip-signaling.json");
+        let cfg: Config = serde_json::from_str(base).unwrap();
+        assert!(sip_scope(&cfg));
+        let mut c = cfg.clone();
+        c.dn_ipv4 = Ipv4Addr::new(192, 0, 2, 5);
+        assert!(!sip_scope(&c));
+        let mut c = cfg.clone();
+        c.dn_peer.set_port(17000);
+        assert!(!sip_scope(&c));
+        let mut c = cfg.clone();
+        c.allowed_ue.push(Ipv4Addr::new(10, 45, 0, 4));
+        assert!(!sip_scope(&c));
+        let mut c = cfg;
+        c.max_sessions = 3;
+        assert!(!sip_scope(&c));
+    }
 }

@@ -15,7 +15,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("config too large".into());
     }
     let config: Config = serde_json::from_slice(&data)?;
-    let mut daemon = Daemon::bind(config)?;
+    let mut daemon = match std::env::var("ICELL_5GC_SIP_SIGNALING_TEST") {
+        Ok(v) if v == "1" => {
+            let daemon = Daemon::bind_private_sip_signaling(config)?;
+            println!("UPF exact private SIP signaling only UDP5060; media excluded");
+            daemon
+        }
+        Ok(_) => return Err("invalid private SIP signaling opt-in".into()),
+        Err(std::env::VarError::NotPresent) => Daemon::bind(config)?,
+        Err(_) => return Err("invalid private SIP signaling opt-in".into()),
+    };
     let (n4, n3, dn) = daemon.addresses()?;
     println!("iCell independent UPF: N4 {n4}, N3 {n3}, isolated IP adapter {dn}");
     let mut prev = daemon.counters();
@@ -23,8 +32,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if daemon.poll()? {
             let counters = daemon.counters();
             if counters != prev {
-                println!("UPF counters: N4 accepted {}, N4 rejected {}, active PFCP sessions {}, N3 uplink {}, N3 downlink {}, data rejected {}",
-                    counters.accepted_n4,counters.rejected_n4,daemon.session_count(),counters.uplink,counters.downlink,counters.rejected_data);
+                println!(
+                    "UPF counters: N4 accepted {}, N4 rejected {}, active PFCP sessions {}, N3 uplink {}, N3 downlink {}, data rejected {}",
+                    counters.accepted_n4,
+                    counters.rejected_n4,
+                    daemon.session_count(),
+                    counters.uplink,
+                    counters.downlink,
+                    counters.rejected_data
+                );
                 let total =
                     daemon
                         .usage_snapshot()
